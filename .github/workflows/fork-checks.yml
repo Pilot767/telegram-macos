@@ -1,0 +1,244 @@
+name: Fork checks
+on:
+  push:
+    branches:
+    - ci/fork-checks
+permissions:
+  contents: read
+env:
+  CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+  CARGO_PROFILE_RELEASE_STRIP: 'false'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+  DD: /Users/runner/loom-dd
+  SPM: /Users/runner/loom-spm
+  NATIVE: /Users/runner/loom-native
+jobs:
+  currency:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: fix/currency-rounding
+        fetch-depth: 2
+        persist-credentials: false
+    - run: swift test --package-path packages/CurrencyFormat
+  regions:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: task-08-capture-regions
+        fetch-depth: 2
+        persist-credentials: false
+    - name: Portable region model alone
+      run: |
+        mkdir -p "$RUNNER_TEMP/regions"
+        cp -R packages/ChatHeaderPanels/Sources/CaptureRegions packages/ChatHeaderPanels/Tests/CaptureRegionsTests "$RUNNER_TEMP/regions/"
+        cd "$RUNNER_TEMP/regions"
+        cat > Package.swift <<'SWIFT'
+        // swift-tools-version:5.9
+        import PackageDescription
+        let package = Package(name: "Regions", targets: [
+            .target(name: "CaptureRegions", path: "CaptureRegions"),
+            .testTarget(name: "CaptureRegionsTests", dependencies: ["CaptureRegions"], path: "CaptureRegionsTests"),
+        ])
+        SWIFT
+        swift test
+  skin:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: skin/night-search-and-scroll-buttons
+        fetch-depth: 2
+        persist-credentials: false
+    - name: Loom sources
+      run: |
+        for try in 1 2 3 4; do
+          git submodule update --init --depth 1 -- packages/Loom && break
+          [ $try = 4 ] && exit 1
+          sleep $((try * 10))
+        done
+    - name: Loom checks
+      run: |
+        echo "LOOM_BIN=$(tools/loom/loom --print-bin-path | tail -1)" >> "$GITHUB_ENV"
+        python3 -B skins/pack.py skins/tdesktop --check
+    - name: Shots before and after
+      run: |
+        python3 -I - <<'PY'
+        import hashlib, json, os, pathlib, platform, shutil, subprocess, sys
+        out = pathlib.Path(os.environ["RUNNER_TEMP"], "skin")
+        def verify(name):
+            code = subprocess.run([sys.executable, "-B", "tools/skins/verify", "tdesktop", "--out", str(out / name)]).returncode
+            print(name, "verify exit", code, flush=True)
+            return {str(p.relative_to(out / name)): p for p in (out / name).rglob("*.png")}
+        subprocess.run(["git", "checkout", "HEAD^1", "--", "skins/tdesktop"], check=True)
+        before = verify("before")
+        subprocess.run(["git", "checkout", "HEAD", "--", "skins/tdesktop"], check=True)
+        after = verify("after")
+        if not after:
+            sys.exit("NO SHOTS: read the verify output above")
+        changed = [k for k in sorted(after) if k not in before or before[k].read_bytes() != after[k].read_bytes()]
+        print(len(after), "shots,", len(changed), "changed")
+        result = out / "result"
+        result.mkdir(parents=True)
+        golden = pathlib.Path("skins/goldens/tdesktop.json")
+        data = json.loads(golden.read_text())
+        for k in changed:
+            print("changed", k)
+            for side, files in (("before", before), ("after", after)):
+                if k in files:
+                    target = result / side / k
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(files[k], target)
+            data["shots"]["/".join(k.split("/")[-2:])] = hashlib.sha256(after[k].read_bytes()).hexdigest()
+        if platform.mac_ver()[0].split(".")[0] == data["macOS"]:
+            golden.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+            (result / "goldens.patch").write_text(subprocess.run(["git", "diff", "--", str(golden)], capture_output=True, text=True, check=True).stdout)
+        else:
+            print("goldens not updated: this runner is macOS", platform.mac_ver()[0])
+        if [k for k in changed if "-dark" not in k]:
+            sys.exit("day shots changed too")
+        PY
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: skin-shots
+        path: ${{ runner.temp }}/skin/result
+  native:
+    runs-on: xcode-27
+    timeout-minutes: 350
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        persist-credentials: false
+    - id: key
+      name: Fingerprint native inputs
+      run: |
+        echo "key=native-$(xcodebuild -version | shasum | cut -c1-8)-$(git ls-tree HEAD submodules/ third-party/ core-xprojects/ scripts/configure_frameworks.sh scripts/framework-inputs.sh scripts/sync-headers.sh scripts/prepare-telegram-api.py scripts/prepare-flat-serialization.py scripts/prepare-lean-sync-core.py scripts/flatc | shasum -a 256 | cut -c1-20)" >> "$GITHUB_OUTPUT"
+    - id: hit
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.NATIVE }}
+        key: ${{ steps.key.outputs.key }}
+        lookup-only: true
+    - if: steps.hit.outputs.cache-hit != 'true'
+      name: Build native libraries
+      run: |
+        for try in 1 2 3 4; do
+          git submodule update --init --recursive --depth 1 --jobs 6 && break
+          [ $try = 4 ] && exit 1
+          sleep $((try * 10))
+        done
+        brew install --quiet meson nasm yasm autoconf automake libtool pkg-config
+        bash scripts/xcode27.sh apply
+        export BUILD_TIMING_LOG="$RUNNER_TEMP/timing.tsv"
+        bash scripts/configure_frameworks.sh > "$RUNNER_TEMP/native.log" 2>&1 || { tail -150 "$RUNNER_TEMP/native.log"; exit 1; }
+        cat "$BUILD_TIMING_LOG"
+    - if: steps.hit.outputs.cache-hit != 'true'
+      name: Pack generated files
+      run: |
+        mkdir -p "$NATIVE"
+        python3 -I - "$NATIVE/native.tar" <<'PY'
+        import os, re, subprocess, sys, tarfile
+        skip = re.compile(r"\.(?:o|d|obj|rlib|rmeta|dia|log|swiftdeps)$|/target/(?:[^/]+/)*(?:deps|build|incremental|\.fingerprint)/|\.git(?:/|$)")
+        def untracked(folder):
+            raw = subprocess.run(["git", "-C", folder, "ls-files", "-o", "-z"], check=True, capture_output=True).stdout
+            return [os.path.normpath(os.path.join(folder, p)) for p in raw.decode().split("\0") if p]
+        folders = ["."] + subprocess.run(["git", "submodule", "foreach", "--quiet", "--recursive", "echo $displaypath"], check=True, capture_output=True, text=True).stdout.split("\n")
+        paths = sorted({p for f in folders if f for p in untracked(f)})
+        paths = [p for p in paths if not skip.search("/" + p) and (not p.startswith(".build/") or "-generation/" in p)]
+        with tarfile.open(sys.argv[1], "w") as tar:
+            for path in paths:
+                if os.path.lexists(path) and not (os.path.isdir(path) and not os.path.islink(path)):
+                    tar.add(path, recursive=False)
+        print(len(paths), "files", os.path.getsize(sys.argv[1]) >> 20, "MB")
+        PY
+    - if: steps.hit.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.NATIVE }}
+        key: ${{ steps.key.outputs.key }}
+  tests:
+    needs: native
+    runs-on: xcode-27
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+        - branch: fix/link-query-parsing
+          package: TelegramLinks
+          ours: LinkParsingTests|ExternalLinkTargetTests
+        - branch: fix/save-panel-copy
+          package: FeatureScreensUI
+          ours: SaveFileCopyTests
+        - branch: fix/mini-app-events
+          package: WebAppUI
+          ours: WebAppEventPayloadTests|WebAppSecurityTests
+        - branch: task-08-capture-regions
+          package: ChatHeaderPanels
+          ours: CaptureRegionsTests|CaptureExclusionManagerTests
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ matrix.branch }}
+        fetch-depth: 2
+        persist-credentials: false
+    - name: All sources
+      run: |
+        git update-ref refs/remotes/origin/loom "$(git rev-parse -q --verify HEAD^1 || git rev-parse HEAD)"
+        for try in 1 2 3 4; do
+          git submodule update --init --recursive --depth 1 --jobs 6 && break
+          [ $try = 4 ] && exit 1
+          sleep $((try * 10))
+        done
+        bash scripts/xcode27.sh apply
+        # Xcode resolves RingBuffer to packages/RingBuffer. SwiftPM needs to be told.
+        rm -rf submodules/telegram-ios/submodules/RingBuffer
+        ln -s ../../../packages/RingBuffer submodules/telegram-ios/submodules/RingBuffer
+    - id: key
+      name: Fingerprint native inputs
+      run: |
+        echo "key=native-$(xcodebuild -version | shasum | cut -c1-8)-$(git ls-tree HEAD submodules/ third-party/ core-xprojects/ scripts/configure_frameworks.sh scripts/framework-inputs.sh scripts/sync-headers.sh scripts/prepare-telegram-api.py scripts/prepare-flat-serialization.py scripts/prepare-lean-sync-core.py scripts/flatc | shasum -a 256 | cut -c1-20)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ env.NATIVE }}
+        key: ${{ steps.key.outputs.key }}
+        fail-on-cache-miss: true
+    - id: unpack
+      name: Unpack native libraries
+      run: |
+        tar -xf "$NATIVE/native.tar"
+        rm "$NATIVE/native.tar"
+    - name: Build and test
+      env:
+        PACKAGE: ${{ matrix.package }}
+        OURS: ${{ matrix.ours }}
+      run: |
+        python3 -I - <<'PY'
+        import glob, os, subprocess, sys
+        package, ours = os.environ["PACKAGE"], os.environ["OURS"]
+        libraries = ["speech-native/build", "libvpx/build/libvpx/lib", "ffmpeg/build/ffmpeg/lib", "libopus/build/libopus/lib", "libwebp/build/libwebp/lib", "Mozjpeg/build", "openssl/build/openssl/lib", "webrtc/build/webrtc", "OpenH264/build/output/lib", "dav1d/build/dav1d/lib", "tde2e/build/tde2e/lib"]
+        link = [f for d in libraries for a in sorted(glob.glob(f"{os.getcwd()}/core-xprojects/{d}/*.a")) for f in ("-Xlinker", a)]
+        link += ["-Xlinker", "-lbz2", "-Xlinker", "-liconv"]
+        def swift(command, *args):
+            line = ["swift", command, "--package-path", "packages/" + package, "--scratch-path", os.environ["SPM"], *args, *link]
+            return subprocess.run(line).returncode
+        os.makedirs(os.environ["SPM"], exist_ok=True)
+        if swift("build", "--build-tests"):
+            sys.exit("BUILD FAILED: " + package)
+        ours_failed = swift("test", "--skip-build", "--filter", ours)
+        all_failed = swift("test", "--skip-build")
+        print(f"RESULT {package}: our tests {'FAILED' if ours_failed else 'passed'}, whole package {'has failures (compare with loom)' if all_failed else 'passed'}")
+        sys.exit(1 if ours_failed else 0)
+        PY
