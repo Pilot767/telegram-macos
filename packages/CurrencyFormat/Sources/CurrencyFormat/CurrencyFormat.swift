@@ -56,15 +56,11 @@ public func fractionalToCurrencyAmount(value: Double, currency: String) -> Int64
     guard let entry = currencyFormatterEntries[currency] ?? currencyFormatterEntries["USD"] else {
         return nil
     }
-    var factor: Double = 1.0
-    for _ in 0 ..< entry.decimalDigits {
-        factor *= 10.0
-    }
-    if value > Double(Int64.max) / factor {
-        return nil
-    } else {
-        return Int64(value * factor)
-    }
+    return smallestCurrencyUnits(value, decimalDigits: entry.decimalDigits)
+}
+
+func smallestCurrencyUnits(_ value: Double, decimalDigits: Int) -> Int64? {
+    Int64(exactly: (value * pow(10.0, Double(decimalDigits))).rounded())
 }
 
 public func formatCurrencyAmount(_ amount: Int64, currency: String) -> String {
