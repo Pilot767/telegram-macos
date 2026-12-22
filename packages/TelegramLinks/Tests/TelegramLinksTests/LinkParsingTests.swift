@@ -522,8 +522,8 @@ final class LinkParsingTests: XCTestCase {
 
     func testWallpaperGradientColorsAndSettings() {
         let cases: [(String, Int64?, [UInt32], [UInt32], Int32?, Int32?, Bool)] = [
-            ("https://t.me/bg/12345678~fEdCbA~invalid?rotation=310&mode=blur", nil, [0x78123456, 0xfffedcba], [0x78123456, 0xfffedcba], 310, 80, true),
-            ("t.me/bg/abcdef0-123456?rotation=315&intensity=invalid", nil, [0xffabcdef, 0xff123456], [0xffabcdef, 0xff123456], nil, nil, false),
+            ("https://t.me/bg/12345678~fEdCbA~invalid?rotation=315&mode=blur", nil, [0x78123456, 0xfffedcba], [0x78123456, 0xfffedcba], 315, 80, true),
+            ("t.me/bg/abcdef0-123456?rotation=310&intensity=invalid", nil, [0xffabcdef, 0xff123456], [0xffabcdef, 0xff123456], nil, nil, false),
             ("tg://bg?bg_color=12345678~fEdCbA&rotation=45&mode=blur&intensity=20", 0, [0x78123456, 0xfffedcba], [], 45, nil, false),
             ("tg://bg?bg_color=123456", 0, [0xff123456], [], nil, nil, false),
         ]
@@ -652,6 +652,47 @@ final class LinkParsingTests: XCTestCase {
             return XCTFail("Login code does not require context")
         }
         XCTAssertEqual(code, "12345")
+    }
+
+    func testSharedTextKeepsEncodedCharacters() {
+        let cases = [
+            ("C%2B%2B+tips", "C++ tips"),
+            ("50%25+off", "50% off"),
+            ("a%2520b", "a%20b"),
+            ("50%+off", "50% off"),
+        ]
+        for prefix in ["tg://msg_url?", "https://t.me/share/url?", "https://t.me/share?"] {
+            for (encoded, expected) in cases {
+                let link = prefix + "url=https%3A%2F%2Fexample.com%2F%3Fa%3D1%2526b&text=" + encoded
+                guard case let .shareUrl(_, url, text) = parse(link) else {
+                    XCTFail("Expected share data for \(link)")
+                    continue
+                }
+                XCTAssertEqual(url, "https://example.com/?a=1%26b", link)
+                XCTAssertEqual(text, expected, link)
+            }
+        }
+    }
+
+    func testSlashAndQuestionMarkInQueryStayInTheQuery() {
+        for prefix in ["https://t.me/alice?", "https://t.me/alice/?"] {
+            assertPeer(prefix + "text=https://example.com/a", username: "alice", action: .inputText(text: "https://example.com/a", behavior: .automatic))
+            assertPeer(prefix + "text=why?", username: "alice", action: .inputText(text: "why?", behavior: .automatic))
+            assertPeer(prefix + "text=a/?b", username: "alice", action: .inputText(text: "a/?b", behavior: .automatic))
+        }
+        guard case let .shareUrl(_, url, _) = parse("https://t.me/share?url=https://example.com/a/b") else {
+            return XCTFail("Expected share data")
+        }
+        XCTAssertEqual(url, "https://example.com/a/b")
+    }
+
+    func testPollOptionsAcceptBothBase64Alphabets() {
+        let option = Data("~~~???".utf8)
+        for encoded in ["fn5-Pz8_", "fn5+Pz8/", "fn5%2BPz8%2F"] {
+            assertPeer("https://t.me/alice/42?option=\(encoded)", username: "alice", post: 42, action: .pollOption(option))
+            assertPeer("https://t.me/c/123/42?option=\(encoded)", username: "_private_123", post: 42, action: .pollOption(option))
+        }
+        assertPeer("https://t.me/alice/42?option=fn4", username: "alice", post: 42, action: .pollOption(Data("~~".utf8)))
     }
 
     func testUnknownAndFileSchemes() {

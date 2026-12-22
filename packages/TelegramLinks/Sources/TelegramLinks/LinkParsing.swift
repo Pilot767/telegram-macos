@@ -33,7 +33,7 @@ public let privateTelegramPeerPrefix = "_private_"
 public let legacyPassportUsername = "telegrampassport"
 
 private let largestLinkedPeerId: Int64 = 1 << 52
-private let validWallpaperRotations: Set<Int32> = [0, 45, 90, 135, 180, 225, 270, 310]
+private let validWallpaperRotations: Set<Int32> = [0, 45, 90, 135, 180, 225, 270, 315]
 private let voiceChatKeys: Set<String> = ["voicechat", "videochat", "livestream"]
 
 private func dropPrefix(_ string: String, _ prefix: String) -> String? {
@@ -104,15 +104,14 @@ private func parseWallpaperSettings(_ vars: [String: String], colorSource: Strin
 
 private func parsePollOption(_ raw: String?) -> Data? {
     guard let raw else { return nil }
-    return Data(base64Encoded: raw.padding(toLength: ((raw.count + 3) / 4) * 4, withPad: "=", startingAt: 0))
+    let standard = raw.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+    return Data(base64Encoded: standard.padding(toLength: ((standard.count + 3) / 4) * 4, withPad: "=", startingAt: 0))
 }
 
-private func parseShareUrl(link: String, vars: [String: String], options: InAppLinkParsingOptions) -> ParsedInAppLink? {
-    guard options.hasContext, let rawUrl = vars["url"],
-          let decodedUrl = rawUrl.nsstring.replacingOccurrences(of: "+", with: " ").removingPercentEncoding else {
-        return nil
-    }
-    return .shareUrl(link: link, decodedUrl, vars["text"]?.replacingOccurrences(of: "+", with: " ").removingPercentEncoding)
+private func parseShareUrl(link: String, query: String, options: InAppLinkParsingOptions) -> ParsedInAppLink? {
+    let vars = urlVars(with: query, plusIsSpace: true).0
+    guard options.hasContext, let url = vars["url"] else { return nil }
+    return .shareUrl(link: link, url, vars["text"])
 }
 
 private func splitPlusList(_ raw: String?) -> [String]? {
@@ -332,18 +331,23 @@ private func parseWebAction(_ string: String, urlString: String, options: InAppL
     return nil
 }
 
+private func splitWebLink(_ string: String) -> (path: String, query: String?) {
+    guard let mark = string.firstIndex(of: "?") else { return (string, nil) }
+    return (String(string[..<mark]), String(string[string.index(after: mark)...]))
+}
+
 private func parseWebSingleSegment(_ string: String, urlString: String, options: InAppLinkParsingOptions) -> ParsedInAppLink? {
-    let userAndVariables = string.components(separatedBy: string.range(of: "/?") != nil ? "/?" : "?")
-    let username = userAndVariables[0]
+    let (path, query) = splitWebLink(string)
+    let username = query != nil && path.hasSuffix("/") ? String(path.dropLast()) : path
     var action: ParsedChatLinkAction? = nil
 
-    if userAndVariables.count == 2 {
-        let (vars, emptyValue) = urlVars(with: userAndVariables[1])
+    if let query {
+        let (vars, emptyValue) = urlVars(with: string)
         let parsed = parseQueryChatAction(vars: vars, emptyVars: emptyValue, username: username, urlString: urlString, options: options, inviteBehavior: .automatic, isResolve: false)
         if let invite = parsed.invite { return invite }
         action = parsed.action
-        if vars.isEmpty && voiceChatKeys.contains(userAndVariables[1]) { action = .joinVoiceChat(nil) }
-        if userAndVariables[1] == "startapp" { action = .makeWebview(appname: "", command: nil) }
+        if vars.isEmpty && voiceChatKeys.contains(query) { action = .joinVoiceChat(nil) }
+        if query == "startapp" { action = .makeWebview(appname: "", command: nil) }
     }
     if action == nil, let messageId = options.messageId { action = .source(messageId, nil) }
 
@@ -383,20 +387,15 @@ private func parseWebSingleSegment(_ string: String, urlString: String, options:
 }
 
 private func parseWebMultiSegment(_ string: String, urlString: String, options: InAppLinkParsingOptions) -> ParsedInAppLink? {
-    let parts = string.components(separatedBy: "/")
+    let parts = splitWebLink(string).path.components(separatedBy: "/")
     guard parts.count >= 2 else { return nil }
     let name = parts[0]
 
     if name == "c" {
         guard options.hasContext else { return nil }
         let lastIndex = parts.count - 1
-        var post = lastIndex == 1 || parts[lastIndex].isEmpty ? nil : Int32(parts[lastIndex])
-        var username = parts[1]
-        if let range = parts[lastIndex].range(of: "?") {
-            if lastIndex == 1 { username = String(parts[1][..<range.lowerBound]) }
-            else { post = Int32(parts[lastIndex][..<range.lowerBound]) }
-        }
-        let privateName = "\(privateTelegramPeerPrefix)\(username)"
+        let post = lastIndex == 1 ? nil : Int32(parts[lastIndex])
+        let privateName = "\(privateTelegramPeerPrefix)\(parts[1])"
         let (params, flags) = urlVars(with: urlString)
         if let thread = params["thread"]?.nsstring.intValue, let post { return .comments(link: urlString, username: privateName, threadId: thread, commentId: post) }
         if let topic = params["topic"]?.nsstring.intValue { return .topic(link: urlString, username: privateName, threadId: topic, commentId: post) }
@@ -406,21 +405,17 @@ private func parseWebMultiSegment(_ string: String, urlString: String, options: 
         return .followResolvedName(link: urlString, username: privateName, postId: post, forceProfile: false, action: action)
     }
 
-    if name == "s" || name.hasPrefix("iv?") { return .external(link: urlString, false) }
+    if name == "s" { return .external(link: urlString, false) }
     if name == "addtheme" { return options.hasContext ? .theme(link: urlString, name: parts[1]) : nil }
-    if name == "share" || name.hasPrefix("share?") {
-        return parseShareUrl(link: urlString, vars: urlVars(with: urlString).0, options: options) ?? .external(link: urlString, false)
-    }
+    if name == "share" { return parseShareUrl(link: urlString, query: string, options: options) ?? .external(link: urlString, false) }
     guard options.hasContext else { return nil }
 
-    let postText = parts[parts.count - 1].components(separatedBy: "?")[0]
-    let post = postText.isEmpty ? nil : Int32(postText)
+    let post = Int32(parts[parts.count - 1])
     let params = urlVars(with: urlString).0
 
     var action: ParsedChatLinkAction? = params["t"].flatMap(parseDuration).map(ParsedChatLinkAction.openMedia)
     if params["t"] == nil, (parts.count == 2 && post == nil) || (parts.count == 3 && params["startapp"] != nil) {
-        let appname = parts[1].components(separatedBy: "?")[0]
-        if !appname.isEmpty { action = .makeWebview(appname: appname, command: params["startapp"]) }
+        if !parts[1].isEmpty { action = .makeWebview(appname: parts[1], command: params["startapp"]) }
     }
     if let optionData = parsePollOption(params["option"]) { action = .pollOption(optionData) }
     if action == nil, let messageId = options.messageId { action = .source(messageId, nil) }
@@ -446,7 +441,11 @@ private func parseTelegramWebLink(_ string: String, urlString: String, options: 
             return .socks(link: urlString, settings)
         }
     }
-    if string.range(of: "/") == nil || string.range(of: "/?") != nil {
+    let (path, query) = splitWebLink(string)
+    if path == "share", query != nil, options.hasOpenInfo {
+        return parseShareUrl(link: urlString, query: string, options: options) ?? .external(link: urlString, false)
+    }
+    if !path.contains("/") || (query != nil && path.hasSuffix("/")) {
         return parseWebSingleSegment(string, urlString: urlString, options: options)
     }
     return options.hasOpenInfo ? parseWebMultiSegment(string, urlString: urlString, options: options) : nil
@@ -507,7 +506,7 @@ private struct SchemeLink {
     private static let routes: [String: Handler] = {
         var table: [String: Handler] = [
             "resolve": { parseSchemeResolve($0.vars, emptyVars: $0.flags, urlString: $0.url, external: $0.url as NSString, options: $0.options) },
-            "msg_url": { parseShareUrl(link: $0.url, vars: $0.vars, options: $0.options) },
+            "msg_url": { parseShareUrl(link: $0.url, query: $0.url, options: $0.options) },
             "join": { link in link.options.hasOpenInfo ? link.vars["invite"].map { .joinchat(link: link.url, $0) } : nil },
             "addstickers": { link in link.vars["set"].map { .stickerPack(link: link.url, .stickers($0), peerId: nil) } },
             "addemoji": { link in link.vars["set"].map { .stickerPack(link: link.url, .emoji($0), peerId: nil) } },
