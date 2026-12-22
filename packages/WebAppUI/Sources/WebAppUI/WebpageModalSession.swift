@@ -909,7 +909,9 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
                     self?.sendEvent(name: success ? "prepared_message_sent" : "prepared_message_failed", data: nil)
                 })
             }
-        case "web_app_request_fullscreen": if !window.isFullScreen { window.toggleFullScreen(nil) }
+        case "web_app_request_fullscreen":
+            if window.isFullScreen { sendEvent(name: "fullscreen_failed", payload: WebAppEventPayload.alreadyFullscreen) }
+            else { window.toggleFullScreen(nil) }
         case "web_app_exit_fullscreen": if window.isFullScreen { window.toggleFullScreen(nil) }
         case "web_app_request_safe_area", "web_app_request_content_safe_area": updateSafeInsets()
         case "web_app_request_location": requestLocation()
@@ -1273,7 +1275,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
             }
             LoomAppUI.ask(plain: text, title: L.conversation.shareBotContactConfirmationTitle, ok: L.conversation.shareBotContactConfirmationOK, for: window) { answer in
                 guard answer.ok else { send(false); return }
-                _ = (services.share(botPeer.id, isBlocked) |> deliverOnMainQueue).start(next: { _ in send(true) })
+                _ = (webAppContactSent(services.share(botPeer.id, isBlocked)) |> deliverOnMainQueue).start(next: send)
             }
         })
     }
@@ -1343,7 +1345,7 @@ private final class WebpageModalSession: NSObject, WKNavigationDelegate, WKUIDel
         }
         self.biometryState = biometryState
         if let uuid = FastSettings.defaultUUID()?.uuidString {
-            sendEvent(name: "biometry_info_received", data: "{available: \"\(available)\", type:\"\(type)\", access_requested:\(biometryState.accessRequested), access_granted:\(biometryState.accessGranted), token_saved:\(tokenSaved), device_id:\"\(uuid)\"}")
+            sendEvent(name: "biometry_info_received", payload: WebAppEventPayload.biometryInfo(available: available, type: type, accessRequested: biometryState.accessRequested, accessGranted: biometryState.accessGranted, tokenSaved: tokenSaved, deviceId: uuid))
         }
     }
 
