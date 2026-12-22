@@ -32,9 +32,11 @@ let package = Package(
         .package(name: "LoomTelegram", path: "../LoomTelegram"),
     ] + deps.map { .package(name: $0.0, path: $0.1) },
     targets: [
+        .target(name: "CaptureRegions"),
         .target(
             name: "ChatHeaderPanels",
             dependencies: [
+                "CaptureRegions",
                 .product(name: "ChatPermissions", package: "ChatModeTypes"),
                 .product(name: "LoomCore", package: "Loom"),
                 .product(name: "LoomTelegram", package: "LoomTelegram"),
@@ -43,5 +45,7 @@ let package = Package(
             ] + deps.map { .product(name: $0.0, package: $0.0) },
             path: "Sources/ChatHeaderPanels"
         ),
+        .testTarget(name: "CaptureRegionsTests", dependencies: ["CaptureRegions"]),
+        .testTarget(name: "ChatHeaderPanelsTests", dependencies: ["ChatHeaderPanels"]),
     ]
 )

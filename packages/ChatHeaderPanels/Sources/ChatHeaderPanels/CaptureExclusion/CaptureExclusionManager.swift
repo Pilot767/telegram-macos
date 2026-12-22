@@ -1,9 +1,17 @@
 import AppKit
+import CaptureRegions
 import ObjcUtils
 
 public final class CaptureExclusionManager {
 
-    public init() {
+    private let apply: (NSWindow, CGRect?) -> Void
+
+    init(apply: @escaping (NSWindow, CGRect?) -> Void) {
+        self.apply = apply
+    }
+
+    public convenience init() {
+        self.init { window, region in setWindowCaptureExclusion(window, region ?? .zero, region != nil) }
     }
 
     public struct Token: Hashable {
@@ -13,12 +21,7 @@ public final class CaptureExclusionManager {
         }
     }
 
-    private struct WindowExclusions {
-        let window: NSWindow
-        var entries: [Token: WeakViewRef] = [:]
-    }
-
-    private var windows: [ObjectIdentifier: WindowExclusions] = [:]
+    private var regions = CaptureExclusionRegions<NSWindow, Token, WeakViewRef>()
 
     public func addExclusion(for window: NSWindow, view: NSView) -> Token {
         let token = Token(id: UUID())
@@ -61,8 +64,7 @@ public final class CaptureExclusionManager {
             ))
         }
 
-        windows[ObjectIdentifier(window), default: WindowExclusions(window: window)].entries[token] =
-            WeakViewRef(view: view, observers: observers)
+        regions.add(WeakViewRef(view: view, observers: observers), as: token, in: window)
         reapply(for: window)
         return token
     }
@@ -74,50 +76,32 @@ public final class CaptureExclusionManager {
     }
 
     public func removeExclusion(_ token: Token, for window: NSWindow) {
-        let key = ObjectIdentifier(window)
-        guard let entry = windows[key]?.entries.removeValue(forKey: token) else { return }
-        entry.removeObservers()
-        if windows[key]?.entries.isEmpty == true {
-            windows.removeValue(forKey: key)
-            clearExclusion(for: window)
+        guard let removed = regions.remove(token, from: window) else { return }
+        removed.source.removeObservers()
+        if removed.clearsWindow {
+            schedule(nil, for: window)
         } else {
             reapply(for: window)
         }
     }
 
     public func cleanup() {
-        for exclusions in windows.values {
-            clearExclusion(for: exclusions.window)
-            for entry in exclusions.entries.values {
-                entry.removeObservers()
-            }
+        for (window, entries) in regions.removeAll() {
+            schedule(nil, for: window)
+            entries.forEach { $0.removeObservers() }
         }
-        windows.removeAll()
     }
 
-    private func clearExclusion(for window: NSWindow) {
-        DispatchQueue.main.async {
-            setWindowCaptureExclusion(window, .zero, false)
-        }
+    private func schedule(_ region: CGRect?, for window: NSWindow) {
+        DispatchQueue.main.async { [apply] in apply(window, region) }
     }
 
     private func reapply(for window: NSWindow) {
-        guard let exclusions = windows[ObjectIdentifier(window)] else { return }
-
-        var combined = CGRect.null
-        for entry in exclusions.entries.values {
-            guard let view = entry.view, view.window === window, let superview = view.superview else { continue }
-            var rect = superview.convert(view.frame, to: nil)
-            if rect.isEmpty { continue }
-            rect.origin.y = window.frame.height - rect.maxY
-            combined = combined.union(rect)
+        let region = regions.region(in: window, height: window.frame.height) { entry in
+            guard let view = entry.view, view.window === window else { return nil }
+            return view.superview?.convert(view.frame, to: nil)
         }
-
-        if !combined.isNull {
-            DispatchQueue.main.async { [combined] in
-                setWindowCaptureExclusion(window, combined, true)
-            }
-        }
+        if let region { schedule(region, for: window) }
     }
 }
 
