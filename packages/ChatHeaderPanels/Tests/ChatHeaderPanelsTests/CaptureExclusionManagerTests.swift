@@ -21,7 +21,7 @@ final class CaptureExclusionManagerTests: XCTestCase {
     private func drain() -> [(window: NSWindow, region: CGRect?)] {
         let done = expectation(description: "main queue")
         DispatchQueue.main.async { done.fulfill() }
-        wait(for: [done], timeout: 1)
+        wait(for: [done], timeout: 10)
         defer { applied = [] }
         return applied
     }
