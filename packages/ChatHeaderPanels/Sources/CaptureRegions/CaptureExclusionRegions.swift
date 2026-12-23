@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#else
 import Foundation
+#endif
 
 public struct CaptureExclusionRegions<Window: Hashable, Registration: Hashable, Source> {
     private var windows: [Window: [Registration: Source]] = [:]
