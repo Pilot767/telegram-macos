@@ -1,0 +1,29 @@
+name: Fork Linux checks
+on:
+  push:
+    branches: [ci/linux-checks]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SWIFT_IMAGE: swift:6.4.4-noble@sha256:bebbd782deedca01bba833c13bc9c59fdedfe021d6ef297d257e2ea316998a64
+      SIGNALS: https://raw.githubusercontent.com/TelegramMessenger/Telegram-iOS/99f0824af4da32e73a74baf66a0f438e5d11f9a0/submodules/SSignalKit/SwiftSignalKit/Source
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with: {path: checks, persist-credentials: false}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with: {ref: fix/poll-option-links, path: links, persist-credentials: false}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with: {ref: fix/mini-app-answers, path: mini, persist-credentials: false}
+    - name: Changed code alone
+      run: |
+        mkdir signals
+        for file in Signal Signal_Take Subscriber Disposable Atomic; do
+          curl -fsSL --retry 4 -o "signals/$file.swift" "$SIGNALS/$file.swift"
+        done
+        python3 -I checks/.github/fork/prepare.py checks links mini signals package
+        docker pull --quiet "$SWIFT_IMAGE"
+        docker run --rm --network none --user "$(id -u):$(id -g)" --env HOME=/tmp --volume "$PWD/package:$PWD/package" --workdir "$PWD/package" "$SWIFT_IMAGE" swift test
