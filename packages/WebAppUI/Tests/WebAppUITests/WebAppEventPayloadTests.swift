@@ -34,18 +34,22 @@ final class WebAppEventPayloadTests: XCTestCase {
         XCTAssertEqual(try receive(WebAppEventPayload.alreadyFullscreen).objectForKeyedSubscript("error").toString(), "ALREADY_FULLSCREEN")
     }
 
-    func testContactRequestAlwaysReportsOneResult() {
-        let cases: [(Signal<Bool, NoError>, Bool)] = [
-            (.complete(), false),
-            (.single(false), false),
-            (.single(true), true),
-            (.single(false) |> then(.single(true)), true),
-            (.single(true) |> then(.single(true)), true),
-        ]
-        for (share, expected) in cases {
-            var results: [Bool] = []
-            _ = webAppContactSent(share).start(next: { results.append($0) })
-            XCTAssertEqual(results, [expected])
+    private func contactResults(_ values: [Bool]) -> [Bool] {
+        let share = Signal<Bool, NoError> { subscriber in
+            for value in values { subscriber.putNext(value) }
+            subscriber.putCompletion()
+            return EmptyDisposable
         }
+        var results: [Bool] = []
+        _ = webAppContactSent(share).start(next: { results.append($0) })
+        return results
+    }
+
+    func testContactRequestAlwaysReportsOneResult() {
+        XCTAssertEqual(contactResults([]), [false])
+        XCTAssertEqual(contactResults([false]), [false])
+        XCTAssertEqual(contactResults([true]), [true])
+        XCTAssertEqual(contactResults([false, true]), [true])
+        XCTAssertEqual(contactResults([true, true]), [true])
     }
 }
