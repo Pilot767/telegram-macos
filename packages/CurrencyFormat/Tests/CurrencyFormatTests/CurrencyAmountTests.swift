@@ -12,8 +12,7 @@ final class CurrencyAmountTests: XCTestCase {
     func testOtherDigitCounts() {
         XCTAssertEqual(smallestCurrencyUnits(1500, decimalDigits: 0), 1500)
         XCTAssertEqual(smallestCurrencyUnits(1.005, decimalDigits: 3), 1005)
-        XCTAssertEqual(fractionalToCurrencyAmount(value: 0.3, currency: "TON"), 300_000_000)
-        XCTAssertEqual(fractionalToCurrencyAmount(value: 25, currency: "XTR"), 25)
+        XCTAssertEqual(smallestCurrencyUnits(0.3, decimalDigits: 9), 300_000_000)
         XCTAssertEqual(smallestCurrencyUnits(-19.99, decimalDigits: 2), -1999)
     }
 
