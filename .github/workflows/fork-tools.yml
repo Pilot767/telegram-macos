@@ -1,0 +1,45 @@
+name: Fork tool checks
+on:
+  push:
+    branches: [ci/tool-checks]
+permissions:
+  contents: read
+jobs:
+  tools:
+    name: ${{ matrix.branch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - branch: fix/tgdocs-app-data-implementations
+            run: |
+              python3 -B -m unittest tools.tests.test_tgdocs
+              python3 -B tools/tgdocs/test_tgdocs_ios.py
+              tools/tgdocs/tgdocs where notifications.setReactions | tee result.txt
+              grep -q 'LoomAppDataNotifications.swift' result.txt
+          - branch: fix/tgdocs-target-dependencies
+            run: |
+              python3 -B -m unittest tools.tests.test_tgdocs
+              python3 -B tools/tgdocs/test_tgdocs_ios.py
+          - branch: fix/tgdocs-word-forms
+            run: |
+              python3 -B -m unittest tools.tests.test_tgdocs
+              python3 -B tools/tgdocs/test_tgdocs_ios.py
+          - branch: fix/service-entitlement-tests
+            run: |
+              python3 -B tools/tests/test_service_entitlements.py
+              python3 -B tools/tests/document-isolation-wiring.py
+              python3 -B tools/tests/media-service-project.py
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.branch }}
+          persist-credentials: false
+      - name: Loom and Dictator sources
+        run: |
+          git config --global url.https://github.com/.insteadOf git@github.com:
+          git submodule update --init --depth 1 -- packages/Loom tools/agent-harness
+      - name: Tests
+        run: ${{ matrix.run }}
