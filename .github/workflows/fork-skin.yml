@@ -1,0 +1,82 @@
+name: Fork skin shots
+on:
+  push:
+    branches:
+    - ci/skin
+permissions:
+  contents: read
+env:
+  CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+  CARGO_PROFILE_RELEASE_STRIP: 'false'
+  GIT_HTTP_LOW_SPEED_LIMIT: '1'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+  DD: /Users/runner/loom-dd
+  SPM: /Users/runner/loom-spm
+  NATIVE: /Users/runner/loom-native
+jobs:
+  skin:
+    runs-on: xcode-27
+    timeout-minutes: 240
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: skin/night-search-and-scroll-buttons
+        fetch-depth: 2
+        persist-credentials: false
+    - name: Loom sources
+      run: |
+        for try in 1 2 3 4; do
+          git submodule update --init --depth 1 -- packages/Loom && break
+          [ $try = 4 ] && exit 1
+          sleep $((try * 10))
+        done
+    - name: Loom checks
+      run: |
+        tools/loom/loom --print-bin-path > "$RUNNER_TEMP/loom-bin"
+        echo "LOOM_BIN=$(tail -1 "$RUNNER_TEMP/loom-bin")" >> "$GITHUB_ENV"
+        export LOOM_BIN="$(tail -1 "$RUNNER_TEMP/loom-bin")"
+        python3 -B skins/pack.py skins/tdesktop --check
+    - name: Shots before and after
+      run: |
+        python3 -I - <<'PY'
+        import hashlib, json, os, pathlib, platform, shutil, subprocess, sys
+        out = pathlib.Path(os.environ["RUNNER_TEMP"], "skin")
+        def verify(name):
+            code = subprocess.run([sys.executable, "-B", "tools/skins/verify", "tdesktop", "--out", str(out / name)]).returncode
+            print(name, "verify exit", code, flush=True)
+            return {str(p.relative_to(out / name)): p for p in (out / name).rglob("*.png")}
+        subprocess.run(["git", "checkout", "HEAD^1", "--", "skins/tdesktop"], check=True)
+        before = verify("before")
+        subprocess.run(["git", "checkout", "HEAD", "--", "skins/tdesktop"], check=True)
+        after = verify("after")
+        if not after:
+            sys.exit("NO SHOTS: read the verify output above")
+        changed = [k for k in sorted(after) if k not in before or before[k].read_bytes() != after[k].read_bytes()]
+        print(len(after), "shots,", len(changed), "changed")
+        result = out / "result"
+        result.mkdir(parents=True)
+        golden = pathlib.Path("skins/goldens/tdesktop.json")
+        data = json.loads(golden.read_text())
+        for k in changed:
+            print("changed", k)
+            for side, files in (("before", before), ("after", after)):
+                if k in files:
+                    target = result / side / k
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(files[k], target)
+            data["shots"]["/".join(k.split("/")[-2:])] = hashlib.sha256(after[k].read_bytes()).hexdigest()
+        if platform.mac_ver()[0].split(".")[0] == data["macOS"]:
+            golden.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+            (result / "goldens.patch").write_text(subprocess.run(["git", "diff", "--", str(golden)], capture_output=True, text=True, check=True).stdout)
+        else:
+            print("goldens not updated: this runner is macOS", platform.mac_ver()[0])
+        if [k for k in changed if "-dark" not in k]:
+            sys.exit("day shots changed too")
+        PY
+    - if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: skin-shots
+        path: ${{ runner.temp }}/skin/result
