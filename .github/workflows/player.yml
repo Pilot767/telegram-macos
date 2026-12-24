@@ -1,0 +1,40 @@
+name: Player tests
+
+on:
+  push:
+    branches: [ci/gif-frames]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.repository != 'TelegramMessenger/telegram-macos'
+    name: Player on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    continue-on-error: ${{ matrix.extra }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            extra: false
+          - os: ubuntu-24.04-arm
+            extra: true
+          - os: macos-latest
+            extra: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the assembler
+        if: matrix.os == 'ubuntu-24.04'
+        run: sudo apt-get update && sudo apt-get install -y nasm
+      - name: Newest stable Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable && rustc --version
+      - name: Put the VP9 sources in place
+        run: cp -R core-xprojects/libvpx/source tools/portable-client/libvpx
+      - name: Test the player
+        working-directory: tools/portable-client/playback
+        run: cargo test --release --locked
