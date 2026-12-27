@@ -11,7 +11,9 @@ import HiddenChats
 @testable import InputDataUI
 import Localization
 import LoomCore
+import Strings
 import LoomUI
+import PlatformServices
 import Postbox
 import SwiftSignalKit
 import TelegramContext
@@ -288,5 +290,26 @@ final class ChatWindowsTests: WiringTestCase {
         waitUntil("The other window closes") { windows.context(peerId: friend, accountId: parents[1].account.id) == nil }
         XCTAssertEqual(made.map(\.isVisible), [false, false, true])
         XCTAssertNotNil(windows.context(peerId: friend, accountId: parents[0].account.id))
+    }
+
+    func testReturnWaitsForTheFoundChats() throws {
+        var opened: [PeerId] = []
+        AppActions.register(.chatOpen) { _, chat in opened.append(chat.location.peerId) }
+        defer { AppActions.unregister(.chatOpen) }
+        let context = try account(), list = ChatListSession(context, mode: .plain), page = list.makePage(), windows = HeadlessWindows()
+        windows.update(window) { $0 = PlatformWindowState(isKey: true, isVisible: true, isOrderedIn: true) }
+        Platform.install(Platform.headless(windows: windows))
+        _ = context.account.postbox.transaction { [friend] in
+            $0.updatePeersInternal([wiringUser(context.peerId, "Me"), wiringUser(friend, "Anna")]) { $1 }
+            $0.replaceContactPeerIds([friend])
+        }.start()
+        window.contentHost?.attachSlot(navigation.view, below: nil)
+        window.makeKeyAndOrderFront(nil)
+        navigation.viewDidAppear(false)
+        navigation.push(page, false)
+        waitUntil("The chat list appears") { navigation.controller === page }
+        list.focusSearch(animated: false, text: "anna")
+        window.sendEvent(DesktopInputEvent(typeMask: PlatformEventKind.keyDown.mask, kind: .keyDown, hostWindow: window, keyPress: KeyboardKey.Return.rawValue, location: .zero))
+        waitUntil("The found chat opens") { opened == [friend] }
     }
 }

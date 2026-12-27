@@ -117,7 +117,6 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
     var setPeerAsTag: ((Peer?) -> Void)? = nil
     let isLoading = Promise<Bool>(false)
     private(set) var searchTags: SearchTags?
-    var hasInteractiveLoomResults: Bool { loomSearch.isInteractive }
 
     private var searchScope: SearchScope {
         SearchScope(query: query ?? "", tags: searchTags, approvedGlobalPostQuery: approvedGlobalPostQuery, messagesSource: messagesSource)
@@ -197,14 +196,10 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
     }
 
     func request(with query: String?) {
-        let prev = self.query
         if query == self.query { return }
+        if self.query != nil || query != "" { scrollupOnNextTransition = true }
         highlightEnabled = true
-        marked = false
         self.query = query
-        if !(prev == nil && query == "") {
-            scrollupOnNextTransition = true
-        }
         updateGlobalStorySearch()
         reviseLoomInput()
     }
@@ -245,6 +240,7 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
         }
         loomSearch.onWindowChanged = { [weak self] old, new in
             self?.installLoomKeys(from: old, to: new)
+            self?.openAwaitedResult()
         }
 
         if searchTags?.listType == .globalPosts {
@@ -292,13 +288,8 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
         let canPage = !target.isForum && output.messageState != nil && output.messageResult?.completed == false
         loomSearch.onNearEnd = canPage ? { [weak self] in self?.pageLoomSearch() } : nil
         loomSearch.apply(evaluated, location: location, scrollToTop: scrollupOnNextTransition, keepSelection: searchTags?.listType != nil)
-        if !loomSearch.isAllLoading {
-            awaitingRows = false
-            if pendingReturn {
-                pendingReturn = false
-                openKeyboardSelection()
-            }
-        }
+        if !loomSearch.isAllLoading { awaitingRows = false }
+        openAwaitedResult()
         if canPage && (previousPage?.1 != output.messageState || previousPage?.0.completed != false) {
             loomSearch.scheduleVisibilityCheck()
         }
@@ -339,18 +330,28 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
         }
         new.set(.Return, nil, with: self, priority: .modal) { [weak self] event in
             guard let self, self.acceptsKey(event) else { return .rejected }
-            guard self.hasResultsForScope, !self.awaitingRows else {
-                self.pendingReturn = true
-                return .invoked
-            }
-            if self.marked, self.loomSearch.keyboardSelection(first: false) == nil { return .rejected }
-            self.openKeyboardSelection()
+            if self.hasResultsForScope, !self.awaitingRows, self.marked, self.loomSearch.keyboardSelection(first: false) == nil { return .rejected }
+            self.pendingReturn = true
+            self.openAwaitedResult()
             return .invoked
         }
     }
 
     private func acceptsKey(_ event: PlatformInputEvent) -> Bool {
         loomSearch.isInteractive && searchFieldIsFirstResponder && event.modifiers.isDisjoint(with: [.option, .command, .control, .shift])
+    }
+
+    func holdReturn() -> Bool {
+        guard !loomSearch.isInteractive, searchFieldIsFirstResponder else { return false }
+        request(with: owningSearchField?.query)
+        pendingReturn = true
+        return true
+    }
+
+    private func openAwaitedResult() {
+        guard pendingReturn, hasResultsForScope, !awaitingRows, loomSearch.isInteractive else { return }
+        pendingReturn = false
+        openKeyboardSelection()
     }
 
     func openKeyboardSelection() {
@@ -389,9 +390,7 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
         let context = self.context
         return {
             let openPeerId = chatPeerId ?? peer.id
-            if let adPeer {
-                context.engine.messages.markAdAction(opaqueId: adPeer.opaqueId, media: false, fullscreen: false)
-            }
+            if let adPeer { context.engine.messages.markAdAction(opaqueId: adPeer.opaqueId, media: false, fullscreen: false) }
             _ = context.engine.peers.addRecentlySearchedPeer(peerId: openPeerId).start()
             _ = (context.engine.storeSearchPeer(peer) |> deliverOnMainQueue).start(completed: {
                 AppActions.perform(.chatListOpenPeerInNewWindow, context, openPeerId)
@@ -431,10 +430,9 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
                 }
             }
         case "messageSource":
-            guard let source = SearchControllerMessaagesSourceValue(id: detail) else { return }
-            let changed = messagesSource != source
+            guard let source = SearchControllerMessaagesSourceValue(id: detail), source != messagesSource else { return }
             messagesSource = source
-            if changed { reviseLoomInput() }
+            reviseLoomInput()
         case "control":
             if isRecent, let rawId = row.peerId {
                 _ = context.engine.peers.removeRecentlySearchedPeer(peerId: PeerId(rawId)).start()
@@ -460,13 +458,8 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
             if row.kind == "message" {
                 menu = messageRow(key, payload: payload)?.loomMenu()
             } else if let peer = loomSearch.peerForKey(key) {
-                if key == "saved" {
-                    menu = searchPeerRowMenu(peer: peer, isRecent: false)
-                } else if key.hasPrefix("global.") {
-                    menu = searchPeerRowMenu(peer: peer, isRecent: false, adPeer: loomSearch.adForKey(key))
-                } else {
-                    menu = searchPeerRowMenu(peer: peer, chatPeerId: row.peerId.map(PeerId.init), isRecent: isRecent)
-                }
+                let isGlobal = key.hasPrefix("global.")
+                menu = searchPeerRowMenu(peer: peer, chatPeerId: isGlobal || key == "saved" ? nil : row.peerId.map(PeerId.init), isRecent: isRecent, adPeer: isGlobal ? loomSearch.adForKey(key) : nil)
             }
             if let menu { showLoomSearchRowMenu(menu, event: event, valid: valid) }
         case "popular", "popularMenu":
@@ -476,9 +469,7 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
             if action == "popular" {
                 Analytics.shared.send(AnalyticsEvents.searchResultSelect(resultKind: .recent))
                 open(.chatId(.chatList(peer.id), peer.id, -1), nil, false)
-                if !saved {
-                    _ = context.engine.peers.addRecentlySearchedPeer(peerId: peer.id).start()
-                }
+                if !saved { _ = context.engine.peers.addRecentlySearchedPeer(peerId: peer.id).start() }
             } else {
                 let type: PopularItemType = saved ? .savedMessages(peer) : .peer(peer, top.unread[peer.id], top.online[peer.id] == true)
                 showLoomSearchRowMenu(popularPeerMenu(for: type, context: context), event: event, valid: valid)
@@ -505,10 +496,7 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
     }
 
     private func approveLoomSearch(query: String, postState: TelegramGlobalPostSearchState?, valid: @escaping () -> Bool) {
-        guard let postState else {
-            context.showPremium()
-            return
-        }
+        guard let postState else { return context.showPremium() }
         let approve: (String, StarsAmount?) -> Void = { [weak self] q, stars in
             guard let self, let window = self.window else { return }
             self.approvedGlobalPostQuery = .init(query: q, price: stars)
@@ -517,10 +505,7 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
                 LoomAppUI.toast(L.globalSearch.payAlertStarsSpent(L.star.listItemCount(Int(stars.value))), for: window)
             }
         }
-        if postState.remainingFreeSearches > 0 {
-            approve(query, nil)
-            return
-        }
+        if postState.remainingFreeSearches > 0 { return approve(query, nil) }
         let price = postState.price
         let context = self.context
         _ = (context.starsContext.state |> take(1) |> deliverOnMainQueue).startStandalone(next: { state in
@@ -625,10 +610,8 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
 
         let storedPeer: Signal<PeerId, NoError> = peer.map(context.engine.storeSearchPeer) ?? peerId.map { .single($0) } ?? .complete()
 
-        if let query, let peerId, messageId == nil {
-            if let postId = context.username(inLink: query, peerId: peerId)?.postId {
-                messageId = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: postId)
-            }
+        if let query, let peerId, messageId == nil, let postId = context.username(inLink: query, peerId: peerId)?.postId {
+            messageId = MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: postId)
         }
 
         let recently: Signal<Void, NoError> = if let peerId, row.kind != "message" {
@@ -655,19 +638,16 @@ final class ChatListSearchSession<Context: AccountContextProtocol> {
             return
         }
 
-        if let adPeer {
-            context.engine.messages.markAdAction(opaqueId: adPeer.opaqueId, media: false, fullscreen: false)
-        }
-
-        if let id {
-            open(id, messageId, close)
-        }
+        if let adPeer { context.engine.messages.markAdAction(opaqueId: adPeer.opaqueId, media: false, fullscreen: false) }
+        if let id { open(id, messageId, close) }
     }
 
     private func stage(_ event: String) {
         switch event {
         case "connect": connect()
-        case "enter": loomSearch.onStage = true
+        case "enter":
+            loomSearch.onStage = true
+            openAwaitedResult()
         case "top": loomSearch.scrollToTop()
         case "leave":
             isLoading.set(.single(false))
