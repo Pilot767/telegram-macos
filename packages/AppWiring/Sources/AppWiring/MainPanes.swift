@@ -192,12 +192,12 @@ public final class MainPanes<Context: AppAccountContext>: WindowPanes {
             }
         }
         weak var switcher: AltTabSwitcher?
-        var recent: AltTabSwitcherData?
+        var recent: [Peer] = []
         subscriptions.add((preloadAltTabSwitcherData(context: context) |> deliverOnMainQueue).start(next: { recent = $0 }))
         window.set(.Tab, .control, with: self, priority: .supreme) { [weak window] _ in
             if let switcher, switcher.isLoaded() { switcher.selectNext(); return .invoked }
-            guard let window, !LoomModals.blocksContent(in: window), let data = recent, !data.isEmpty else { return .rejected }
-            let modal = LoomScreens.open("chat.switcher", context: context, state: ["ids": .list(data.peers.map { .string(String($0.id.toInt64())) })], native: ["avatarPeers": data.peers]) as? LoomScreenModal
+            guard let window, !LoomModals.blocksContent(in: window), !recent.isEmpty else { return .rejected }
+            let modal = LoomScreens.open("chat.switcher", context: context, state: ["ids": .list(recent.map { .string(String($0.id.toInt64())) })], native: ["avatarPeers": recent]) as? LoomScreenModal
             switcher = modal?.screen.host()
             return .invoked
         }
