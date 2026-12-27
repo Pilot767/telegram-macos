@@ -149,6 +149,7 @@ public final class LoomPopoverHandle {
 
     private func installHandlers(_ window: HandlerWindow, isStatic: Bool) {
         window.set(.Escape, nil, with: self, priority: .modal) { [weak self] _ in if self?.controller?.escapeKeyAction() == .rejected { self?.close() }; return .invoked }
+        if (controller as? LoomScreenController)?.meta["returnKey"] != nil { window.set(.Return, nil, with: self, priority: .modal) { [weak self] _ in self?.controller?.returnKeyAction() ?? .rejected } }
         window.set(responder: { [weak self] in self?.controller?.firstResponder() }, with: self, priority: .high, ignoreKeys: [.Return, .Delete])
         for event in [PlatformEventKind.mouseDown, .mouseUp, .scroll] {
             window.set(event, with: self, priority: .high) { [weak self] _ in
@@ -185,7 +186,6 @@ public final class LoomPopoverHandle {
         exitCheck?.cancel()
         observations = []
         window?.removeAllHandlers(for: self)
-        window?.remove(.All, nil, of: self)
         closing = controller
         control?.setAccessibilitySelected(false)
         controller.dismissPopover = nil

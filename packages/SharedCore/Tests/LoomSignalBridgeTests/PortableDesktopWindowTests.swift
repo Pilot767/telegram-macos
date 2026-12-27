@@ -164,7 +164,7 @@ final class PortableDesktopWindowTests: XCTestCase {
 
     func testTypedTextIsTheTextOfTheFocusedField() throws {
         let window = PortableWindow(size: CGSize(width: 200, height: 100))
-        let document = try LoomCompiler.compile(#"state name = "Hello"; state empty = ""; VStack { TextField(text: $name).id("full"); TextField(text: $empty).id("empty") }"#)
+        let document = try LoomCompiler.compile(#"state name = "Hello"; state empty = ""; state time = 0; VStack { TextField(text: $name).id("full"); TextField(text: $empty).id("empty"); TimePicker(value: $time).id("time") }"#)
         let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app)
         window.show(view)
         view.updateNow()
@@ -174,6 +174,8 @@ final class PortableDesktopWindowTests: XCTestCase {
         XCTAssertTrue(view.focusField(id: "empty"))
         XCTAssertTrue(window.isEditingText)
         XCTAssertFalse(window.hasTypedText)
+        XCTAssertTrue(view.focusField(id: "time") && view.focusesKeyField)
+        XCTAssertFalse((window as HandlerWindow).hasTextResponder || window.isEditingText)
     }
 
     private final class PlainLines: PlatformTextLineRules {

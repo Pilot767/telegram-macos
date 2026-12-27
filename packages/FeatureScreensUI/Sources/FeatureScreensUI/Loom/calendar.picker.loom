@@ -10,6 +10,7 @@ meta analytics = "app.calendar"
 meta width = 300
 meta height = height
 meta header = false
+meta returnKey = "keepDay"
 meta size = "fixed"
 
 state appLocale = ["language": "en"] from app.locale()
@@ -56,6 +57,8 @@ func monthGrid(year, monthNumber) = dates.grid(year, monthNumber, now, appLocale
 func pickerMonthTitle(grid, year) = dates.monthTitle(grid, year)
 func pickerWeekdays(symbols) = dates.weekdays(symbols)
 func pickerYears(today, opts) = dates.years(today, opts)
+
+on keepDay() { if height == 300 && !finished { emit("pickDay", selectedDay, selectedDayNumber) } }
 
 component DayCell(day, side) {
     let selected = day.date == selectedDay
