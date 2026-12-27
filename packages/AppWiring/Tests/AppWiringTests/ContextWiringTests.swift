@@ -1,5 +1,6 @@
 import AppWiring
 @testable import ChatExportUI
+import ChatListUI
 import Foundation
 import HiddenChats
 import InputDataUI
@@ -55,6 +56,18 @@ final class ContextWiringTests: WiringTestCase {
         updateHidden(context) { $0.removing([self.first]) }
         waitUntil("The chat comes back") { listed == [second, first] }
         XCTAssertEqual(context.visibleRecentlyPeerUsed, [second, first])
+    }
+
+    func testTheOpenChatIsNotAmongTheOnesToSwitchTo() throws {
+        let context = try account()
+        var listed: [PeerId] = []
+        let stored = context.account.postbox.transaction { [first, second] in $0.updatePeersInternal([wiringUser(first, "Anna"), wiringUser(second, "Bob")]) { $1 } }
+        _ = (stored |> deliverOnMainQueue).start(completed: { [first, second] in [first, second].forEach(context.addRecentlyUsedPeer) })
+        let disposable = (preloadAltTabSwitcherData(context: context) |> deliverOnMainQueue).start(next: { listed = $0.map(\.id) })
+        defer { disposable.dispose() }
+        waitUntil("Without an open chat all are listed") { listed == [self.second, self.first] }
+        context.globalPeerHandler.set(.single(.peer(second)))
+        waitUntil("The open chat leaves the list") { listed == [self.first] }
     }
 
     func testAClickedNotificationOpensItsChatOrItsStoryAndNoPageOfTheSettings() throws {
