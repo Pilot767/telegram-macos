@@ -3,9 +3,16 @@ test "selection waits for peer records and wraps" {
     handle("step", args: [-1])
     set(recent: [["id": "1", "title": "Anna"], ["id": "2", "title": "Bob"]])
     handle("change", args: ["recent"])
-    expect(state("selected") == 0)
-    handle("step", args: [-1])
     expect(state("selected") == 1)
+    handle("step", args: [-1])
+    expect(state("selected") == 0)
     handle("confirm")
     expect(state("finished") == true)
+}
+
+test "one press goes to the first chat" {
+    set(peers: ["ready": false, "items": []])
+    set(recent: [["id": "1", "title": "Anna"], ["id": "2", "title": "Bob"]])
+    handle("change", args: ["recent"])
+    expect(state("selected") == 0)
 }

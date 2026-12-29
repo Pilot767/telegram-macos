@@ -60,28 +60,18 @@ public final class AltTabSwitcher: LoomBoundLibrary {
     }
 }
 
-public struct AltTabSwitcherData {
-    public let peers: [EnginePeer]
-    public let isEmpty: Bool
+public func preloadAltTabSwitcherData(context: any AccountContextProtocol) -> Signal<[EnginePeer], NoError> {
+    return combineLatest(context.recentlyUserPeerIds, context.openChatLocations)
+        |> mapToSignal { [weak context] peerIds, open -> Signal<[EnginePeer], NoError> in
+            let recentPeerIds = Array(peerIds.filter { $0 != open?.peerId }.prefix(8))
 
-    public init(peers: [EnginePeer]) {
-        self.peers = peers
-        self.isEmpty = peers.isEmpty
-    }
-}
-
-public func preloadAltTabSwitcherData(context: any AccountContextProtocol) -> Signal<AltTabSwitcherData, NoError> {
-    return context.recentlyUserPeerIds
-        |> mapToSignal { [weak context] peerIds -> Signal<AltTabSwitcherData, NoError> in
-            let recentPeerIds = Array(peerIds.prefix(8))
-
-            guard !recentPeerIds.isEmpty, let context = context else {
-                return .single(AltTabSwitcherData(peers: []))
+            guard !recentPeerIds.isEmpty, let context else {
+                return .single([])
             }
 
             let data = context.engine.data
             return data.get(EngineDataList(recentPeerIds.map(TelegramEngine.EngineData.Item.Peer.Peer.init(id:))))
-                |> mapToSignal { peers -> Signal<AltTabSwitcherData, NoError> in
+                |> mapToSignal { peers -> Signal<[EnginePeer], NoError> in
                     let shownIds = peers.compactMap { peer -> EnginePeer.Id? in
                         guard let peer else { return nil }
                         if case let .secretChat(chat) = peer {
@@ -90,7 +80,7 @@ public func preloadAltTabSwitcherData(context: any AccountContextProtocol) -> Si
                         return peer.id
                     }
                     return data.get(EngineDataList(shownIds.map(TelegramEngine.EngineData.Item.Peer.Peer.init(id:))))
-                        |> map { AltTabSwitcherData(peers: $0.compactMap { $0 }) }
+                        |> map { $0.compactMap { $0 } }
                 }
         }
 }
