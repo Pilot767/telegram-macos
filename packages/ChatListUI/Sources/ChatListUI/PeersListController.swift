@@ -854,11 +854,8 @@ public class PeerListSession<Context: AccountContextProtocol> {
     }
 
     private var activeLoomSearch: ChatListSearchSession<Context>? {
-        guard pane.searchView.state == .Focus, let section = searchSection,
-              section.pages.indices.contains(section.pager.selectedIndex),
-              let search = ChatListSearchSession<Context>.binding(section.selected),
-              search.hasInteractiveLoomResults else { return nil }
-        return search
+        guard pane.searchView.state == .Focus, let section = searchSection, section.pages.indices.contains(section.pager.selectedIndex) else { return nil }
+        return ChatListSearchSession<Context>.binding(section.selected)
     }
 
     public func updateContainerContentInsets(_ insets: NSEdgeInsets) {
@@ -871,7 +868,7 @@ public class PeerListSession<Context: AccountContextProtocol> {
     private func installKeyboardSelectionHandlers() {
         guard let page else { return }
         context.window.set(.Escape, nil, with: self, priority: .low) { [weak self] _ in self?.escapeKeyAction() ?? .invokeNext }
-        context.window.set(.Return, nil, with: self, priority: .low) { [weak self] _ in self?.page?.returnKeyAction() ?? .invokeNext }
+        context.window.set(.Return, nil, with: self, priority: .low) { [weak self] event in self?.activeLoomSearch?.holdReturn(event) == true ? .invoked : self?.page?.returnKeyAction() ?? .invokeNext }
         for (key, modifiers, direction, wraps, priority) in peerListSelectionKeys(searchesPeople: searchesPeople) {
             context.window.set(key, modifiers, with: self, priority: priority, LoomModals.pageKey(in: context.window, of: page) { [weak self] _ in
                 if let search = self?.activeLoomSearch {
