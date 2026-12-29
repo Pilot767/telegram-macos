@@ -77,6 +77,18 @@ final class ContextWiringTests: WiringTestCase {
         XCTAssertEqual(context.visibleRecentlyPeerUsed, [second, first])
     }
 
+    func testTheOpenChatIsNotAmongTheOnesToSwitchTo() throws {
+        let context = try account()
+        var listed: [EnginePeer.Id] = []
+        let stored = context.account.postbox.transaction { [first, second] in $0.updatePeersInternal([wiringUser(first, "Anna"), wiringUser(second, "Bob")]) { $1 } }
+        _ = (stored |> deliverOnMainQueue).start(completed: { [first, second] in [first, second].forEach(context.addRecentlyUsedPeer) })
+        let disposable = (preloadAltTabSwitcherData(context: context) |> deliverOnMainQueue).start(next: { listed = $0.map(\.id) })
+        defer { disposable.dispose() }
+        waitUntil("Without an open chat all are listed") { listed == [self.second, self.first] }
+        navigation.push(try chatPage(context, .peer(second)), false)
+        waitUntil("The open chat leaves the list") { listed == [self.first] }
+    }
+
     func testAClickedNotificationOpensItsChatOrItsStoryAndNoPageOfTheSettings() throws {
         watch("chat.screen")
         let context = try account(), friend = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(777_003))
