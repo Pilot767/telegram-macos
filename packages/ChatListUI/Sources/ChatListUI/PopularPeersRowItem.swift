@@ -4,43 +4,18 @@ import SwiftSignalKit
 import TelegramContext
 import LoomCore
 
-public enum PopularItemType: Hashable {
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(0)
-    }
-
-    public static func == (lhs: PopularItemType, rhs: PopularItemType) -> Bool {
-        switch (lhs, rhs) {
-        case (.savedMessages, .savedMessages): return true
-        case let (.articles(left), .articles(right)): return left == right
-        case let (.peer(left, leftBadge, leftActive), .peer(right, rightBadge, rightActive)):
-            return left == right && leftBadge == rightBadge && leftActive == rightActive
-        default: return false
-        }
-    }
-
-    case savedMessages(EnginePeer)
-    case articles(Int32)
-    case peer(EnginePeer, UnreadSearchBadge?, Bool)
-}
-
-func popularPeerMenu(for type: PopularItemType, context: any AccountContextProtocol) -> Signal<ChatListRowMenu?, NoError> {
-    switch type {
-    case let .peer(peer, _, _):
+func popularPeerMenu(for peer: EnginePeer, saved: Bool, context: any AccountContextProtocol) -> Signal<ChatListRowMenu?, NoError> {
+    guard saved else {
         let remove = SearchPeerMenuRemoval(kind: "popular", perform: {
             _ = context.engine.peers.removeRecentPeer(peerId: peer.id).start()
         })
         return searchPeerMenu(peer: peer, context: context, remove: remove)
-    case let .savedMessages(peer):
-        return searchPeerReadFacts(context: context, peerId: peer.id) |> map { facts -> ChatListRowMenu? in
-            var record = facts
-            record["kind"] = .string("read")
-            return ChatListRowMenu(record: .record(LoomRecord(record)), perform: { id in
-                ChatListRowItem.setUnread(ChatListRowMenu.action(id) == "unread", context: context, peerIds: [peer.id])
-            })
-        }
-    case .articles:
-        return .single(nil)
+    }
+    return searchPeerReadFacts(context: context, peerId: peer.id) |> map { facts -> ChatListRowMenu? in
+        var record = facts
+        record["kind"] = .string("read")
+        return ChatListRowMenu(record: .record(LoomRecord(record)), perform: { id in
+            ChatListRowItem.setUnread(ChatListRowMenu.action(id) == "unread", context: context, peerIds: [peer.id])
+        })
     }
 }

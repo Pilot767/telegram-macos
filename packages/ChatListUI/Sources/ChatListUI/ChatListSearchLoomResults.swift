@@ -34,7 +34,7 @@ struct ChatListSearchPayload {
     var messagesByKey: [String: ChatListSearchMessageRef] = [:]
     var adsById: [String: AdPeer] = [:]
     var topicsByKey: [String: EngineChatList.Item] = [:]
-    var topPeers: (selfPeer: Peer, peers: [Peer], unread: [PeerId: UnreadSearchBadge], online: [PeerId: Bool])? = nil
+    var topPeers: (selfPeer: Peer, peers: [Peer])? = nil
     var storyState: StoryListContext.State? = nil
     var cachedHashtag: CachedSearchMessages? = nil
     var postState: TelegramGlobalPostSearchState? = nil
