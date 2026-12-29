@@ -29,6 +29,33 @@ fn recorded_messages() {
     }
 }
 
+#[test]
+fn the_line_after_a_quote_or_a_block_of_code_starts_without_an_empty_one() {
+    let html = |text: &str, marks: &[(i32, i32, u8)]| {
+        let mut row = record(text.as_bytes());
+        for &(from, to, kind) in marks {
+            row.extend(from.to_le_bytes());
+            row.extend(to.to_le_bytes());
+            row.push(kind);
+            if kind == 7 {
+                row.extend(record(b""));
+            }
+        }
+        String::from_utf8(message_bodies(&record(&row), BodyFormat::Html).unwrap().bytes).unwrap()
+    };
+    let (quote, pre) = (5, 7);
+    assert_eq!(html("a\nq\nb", &[(2, 3, quote)]), "a<br><blockquote>q</blockquote>b");
+    assert_eq!(html("q\n\nb", &[(0, 1, quote)]), "<blockquote>q</blockquote><br>b");
+    assert_eq!(html("q\nr", &[(0, 1, quote), (2, 3, quote)]), "<blockquote>q</blockquote><blockquote>r</blockquote>");
+    assert_eq!(
+        html("q\nr", &[(0, 1, quote), (1, 3, quote)]),
+        "<blockquote>q</blockquote><blockquote><br>r</blockquote>"
+    );
+    assert_eq!(html("q b\nc", &[(0, 1, quote)]), "<blockquote>q</blockquote> b<br>c");
+    assert_eq!(html("c\r\nb", &[(0, 1, pre)]), "<pre><code>c</code></pre>b");
+    assert_eq!(html("c\nd\nb", &[(0, 3, pre), (4, 5, 0)]), "<pre><code>c\nd</code></pre><strong>b</strong>");
+}
+
 fn record(data: &[u8]) -> Vec<u8> {
     let mut bytes = (data.len() as u32).to_le_bytes().to_vec();
     bytes.extend_from_slice(data);

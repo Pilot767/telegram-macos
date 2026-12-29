@@ -224,6 +224,7 @@ fn segments<'a>(record: &'a [u8], format: BodyFormat, out: &mut Vec<u8>) -> Opti
     if out.len() >= MAX_PAGE {
         return None;
     }
+    let start = out.len();
     let mut input = Input(record);
     let text = input.text()?;
     let mut source = Text { text, units: Vec::new() };
@@ -290,7 +291,12 @@ fn segments<'a>(record: &'a [u8], format: BodyFormat, out: &mut Vec<u8>) -> Opti
                     }
                     quote = next;
                 }
-                html(&source, &piece, current.clone(), out, &mut budget)?;
+                let ends_block = out[start..].ends_with(b"</blockquote>") || out[start..].ends_with(b"</pre>");
+                let is_after_block = ends_block && !current.clone().any(|m| matches!(m.kind, Kind::Pre(_)));
+                let shown = if is_after_block { without_line_break(&piece) } else { &piece };
+                if !shown.is_empty() {
+                    html(&source, shown, current.clone(), out, &mut budget)?;
+                }
                 if out.len() > MAX_PAGE {
                     return None;
                 }
@@ -431,6 +437,10 @@ fn normalized(url: &str) -> Cow<'_, str> {
     } else {
         Cow::Owned(format!("http://{url}"))
     }
+}
+
+fn without_line_break(text: &str) -> &str {
+    text.strip_prefix("\r\n").or_else(|| text.strip_prefix('\n')).unwrap_or(text)
 }
 
 fn prefix(text: &str, c: char) -> bool {
