@@ -61,24 +61,21 @@ public enum ChatLoomScreens {
         AppActions.register(.chatCloseDeletedSavedChat) { context, threadId in
             SavedChatControllerRegistry.shared.remove(accountId: context.account.id, peerId: context.peerId, threadId: threadId)
         }
-        AppActions.register(.chatHandleReselect) { context, input in
+        AppActions.register(.chatHandleReselect) { context, instantSelection in
             func handle<C: AccountContextProtocol>(_ ctx: C) -> Bool {
                 let navigation = ctx.bindings.rootNavigation()
-                let instantSelection = input
                 guard let controller = ChatController<C>.binding(navigation.controller) else { return false }
                 switch controller.mode {
                 case .history, .thread, .customChatContents, .customLink, .preview:
                     if controller.chatInteraction.mode.isSavedMessagesThread {
                         navigation.removeUntil { ChatController<C>.binding($0) != nil }
-                        let controller = navigation.stack.first {
-                            ChatController<C>.binding($0) != nil
-                        }
-                        if let controller = controller {
+                        if let controller = navigation.stack.first(where: { ChatController<C>.binding($0) != nil }) {
                             navigation.push(controller, !instantSelection)
                         }
                     } else {
                         controller.clearReplyStack()
                         controller.scrollup()
+                        DispatchQueue.main.async { controller.endOpening(nil, acts: false) }
                     }
                 case .scheduled, .pinned:
                     navigation.back(animated: !instantSelection)

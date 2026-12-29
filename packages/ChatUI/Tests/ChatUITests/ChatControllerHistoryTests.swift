@@ -391,6 +391,9 @@ extension ChatHistoryMediaModeTests {
         XCTAssertFalse(chat.reach(within: 1) { chat.window.focusTarget === chat.presented?.genericView.inputView.textView.responder })
         LoomDocumentModal.presented.forEach { $0.close() }
         XCTAssertTrue(chat.reach { chat.window.focusTarget === chat.presented?.genericView.inputView.textView.responder })
+        AppActions.perform(.chatHandleReselect, chat.context, true)
+        chat.window.makeFirstResponder(nil)
+        XCTAssertTrue(chat.reach { chat.window.focusTarget === chat.presented?.genericView.inputView.textView.responder })
     }
 
     func testAHiddenChatEndsAtOnceWhenItIsLeftWithABoxOpen() throws {
