@@ -4,7 +4,7 @@ mod output;
 mod tags;
 mod tree;
 
-use element::{BREAKING, CONTAINER, DROPPED, Element, GRID, HIDDEN, PART, SPECIAL, VOID};
+use element::{BREAKING, CONTAINER, DROPPED, Element, GRID, HIDDEN, OWN_LINES, OWN_LINES_INSIDE, PART, SPECIAL, VOID};
 use output::Output;
 use tags::{Found, Tags, decoded};
 use tree::Tree;
@@ -22,7 +22,8 @@ pub mod style {
     pub const ITALIC: u8 = 0x2;
     pub const UNDERLINE: u8 = 0x4;
     pub const STRIKETHROUGH: u8 = 0x8;
-    pub(super) const LASTING: u8 = 0xf;
+    pub const MONOSPACED: u8 = 0x40;
+    pub(super) const LASTING: u8 = 0x4f;
     pub(super) const PREFORMATTED: u8 = 0x10;
     pub(super) const HIDDEN: u8 = 0x20;
 }
@@ -134,7 +135,7 @@ impl<'a, Ask: FnMut(&[u8]) -> bool> Reader<'a, Ask> {
     }
 
     fn tag(&mut self, found: Found<'a>, start: usize) -> Result<usize, Refused> {
-        let Found { tag, is_closing, end } = found;
+        let Found { mut tag, is_closing, end } = found;
         let tree = &mut self.tree;
         let element = tag.name.element;
         self.count += 1;
@@ -183,7 +184,10 @@ impl<'a, Ask: FnMut(&[u8]) -> bool> Reader<'a, Ask> {
         if !tag.has(SPECIAL) || matches!(element, Element::Button | Element::Select) {
             tree.reopen()?;
         }
-        if tag.has(BREAKING) && !tag.is_hidden && !tree.style.has(style::HIDDEN) {
+        if !is_part && tree.last().is_some_and(|open| open.has(OWN_LINES_INSIDE)) {
+            tag.traits |= OWN_LINES;
+        }
+        if tag.has(OWN_LINES) && !tag.is_hidden && !tree.style.has(style::HIDDEN) {
             tree.output.push_line(false)?;
         }
         if tag.has(VOID) {
@@ -256,7 +260,7 @@ impl<'a, Ask: FnMut(&[u8]) -> bool> Reader<'a, Ask> {
     }
 
     fn finish(self) -> Result<Html, Refused> {
-        let ends_line = self.tree.is_inside(|tag| tag.has(BREAKING));
+        let ends_line = self.tree.is_inside(|tag| tag.has(BREAKING | OWN_LINES));
         self.tree.output.finish(self.tree.style, ends_line)
     }
 }

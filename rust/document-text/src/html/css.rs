@@ -5,9 +5,12 @@ use telegram_characters::{is_number, joins_the_last};
 use super::{
     element::Look,
     is_name_byte, is_space,
-    style::{BOLD, ITALIC, PREFORMATTED, STRIKETHROUGH, UNDERLINE},
+    style::{BOLD, ITALIC, MONOSPACED, PREFORMATTED, STRIKETHROUGH, UNDERLINE},
 };
-use crate::letters::{contains, is_alone, letter_at};
+use crate::{
+    fonts::is_fixed_width,
+    letters::{contains, is_alone, letter_at},
+};
 
 const HEAVY: i64 = 600;
 const UNKNOWN: u8 = 0x7f;
@@ -17,10 +20,19 @@ const ADDRESS_END: u8 = 0;
 enum Property {
     Display,
     Font,
+    Family,
     Weight,
     Slant,
     Decoration,
     Space,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Display {
+    Hidden,
+    Line,
+    Lines,
+    Unchanged,
 }
 
 struct Declaration {
@@ -37,9 +49,9 @@ pub(super) struct Css {
 }
 
 impl Css {
-    pub fn apply(&mut self, css: &[u8], look: &mut Look) -> Option<bool> {
+    pub fn apply(&mut self, css: &[u8], look: &mut Look) -> Option<Display> {
         self.read(css);
-        let mut is_hidden = None;
+        let mut display = None;
         for is_important in [false, true] {
             for declaration in &self.declarations {
                 if declaration.is_important != is_important {
@@ -47,15 +59,12 @@ impl Css {
                 }
                 let values = &self.text[declaration.values.clone()];
                 match declaration.property {
-                    Property::Display if is_display(values) => {
-                        is_hidden = Some(is_only(values, b"none"));
-                    }
-                    Property::Display => {}
+                    Property::Display => display = read_display(values).or(display),
                     property => restyle(look, property, values),
                 }
             }
         }
-        is_hidden
+        display
     }
 
     fn read(&mut self, css: &[u8]) {
@@ -163,6 +172,7 @@ fn property(name: &[u8]) -> Option<Property> {
     Some(match only(name)? {
         b"display" => Property::Display,
         b"font" => Property::Font,
+        b"font-family" => Property::Family,
         b"font-weight" => Property::Weight,
         b"font-style" => Property::Slant,
         b"text-decoration" | b"text-decoration-line" => Property::Decoration,
@@ -215,8 +225,8 @@ fn space(values: &[u8]) -> Option<Option<bool>> {
     }
     match first {
         b"inherit" | b"unset" => Some(None),
-        b"pre" | b"pre-wrap" | b"pre-line" | b"preserve" | b"preserve-breaks" => Some(Some(true)),
-        b"normal" | b"nowrap" | b"initial" | b"collapse" | b"break-spaces" => Some(Some(false)),
+        b"pre" | b"pre-wrap" | b"pre-line" | b"break-spaces" | b"preserve" | b"preserve-breaks" => Some(Some(true)),
+        b"normal" | b"nowrap" | b"initial" | b"collapse" => Some(Some(false)),
         _ => None,
     }
 }
@@ -226,9 +236,16 @@ fn restyle(look: &mut Look, property: Property, values: &[u8]) {
     match property {
         Property::Display => {}
         Property::Font => {
-            if let Some((is_bold, is_italic)) = font(values) {
+            if let Some([is_bold, is_italic, is_monospaced]) = font(values) {
                 look.set(BOLD, is_bold);
                 look.set(ITALIC, is_italic);
+                look.set(MONOSPACED, is_monospaced);
+            }
+        }
+        Property::Family => {
+            if first.is_some() {
+                let is_inherited = matches!(only(values), Some(b"inherit" | b"unset"));
+                look.set(MONOSPACED, (!is_inherited).then(|| is_monospaced(values)));
             }
         }
         Property::Weight => {
@@ -255,36 +272,53 @@ fn restyle(look: &mut Look, property: Property, values: &[u8]) {
 }
 
 #[rustfmt::skip]
-fn is_display(values: &[u8]) -> bool {
+fn read_display(values: &[u8]) -> Option<Display> {
     if words(values).any(|word| contains(word, b"var(--") || contains(word, b"env(")) {
-        return true;
+        return Some(Display::Unchanged);
     }
     let is_outer = |word: &[u8]| word == b"block" || word == b"inline";
     let mut parts = words(values);
     let (Some(first), second, None) = (parts.next(), parts.next(), parts.next()) else {
-        return false;
+        return None;
     };
     if let Some(second) = second {
-        let inner = if is_outer(first) { second } else { first };
-        return is_outer(first) != is_outer(second)
+        let (outer, inner) = if is_outer(first) { (first, second) } else { (second, first) };
+        let is_known = is_outer(outer) && !is_outer(inner)
             && matches!(inner, b"flow" | b"flow-root" | b"flex" | b"grid" | b"grid-lanes" | b"table");
+        return is_known.then_some(match (outer, inner) {
+            (b"inline", _) => Display::Unchanged,
+            (_, b"flex" | b"grid" | b"grid-lanes") => Display::Lines,
+            _ => Display::Line,
+        });
     }
-    matches!(
-        first,
-        b"none" | b"block" | b"inline" | b"inline-block" | b"flow" | b"flow-root" | b"contents" | b"list-item"
-        | b"flex" | b"inline-flex" | b"grid" | b"inline-grid" | b"grid-lanes" | b"inline-grid-lanes" | b"table"
-        | b"inline-table" | b"table-row" | b"table-cell" | b"table-caption" | b"table-row-group"
-        | b"table-header-group" | b"table-footer-group" | b"-webkit-box" | b"-webkit-inline-box" | b"-webkit-flex"
-        | b"-webkit-inline-flex" | b"initial" | b"inherit" | b"unset" | b"revert" | b"revert-layer"
-    )
+    Some(match first {
+        b"none" => Display::Hidden,
+        b"block" | b"flow" | b"flow-root" | b"list-item" | b"table" | b"table-row" | b"table-caption"
+        | b"table-row-group" | b"table-header-group" | b"table-footer-group" | b"-webkit-box" => Display::Line,
+        b"flex" | b"grid" | b"grid-lanes" | b"-webkit-flex" => Display::Lines,
+        b"inline" | b"inline-block" | b"contents" | b"inline-flex" | b"inline-grid" | b"inline-grid-lanes"
+        | b"inline-table" | b"table-cell" | b"-webkit-inline-box" | b"-webkit-inline-flex" | b"initial"
+        | b"inherit" | b"unset" | b"revert" | b"revert-layer" => Display::Unchanged,
+        _ => return None,
+    })
 }
 
-fn font(values: &[u8]) -> Option<(Option<bool>, Option<bool>)> {
+fn is_monospaced(families: &[u8]) -> bool {
+    let is_edge = |byte: &u8| is_space(*byte) || matches!(byte, b'"' | b'\'');
+    let mut names = families.split(|&byte| byte == b',').map(|name| {
+        let start = name.iter().position(|byte| !is_edge(byte)).unwrap_or(name.len());
+        let end = name.iter().rposition(|byte| !is_edge(byte)).map_or(start, |last| last + 1);
+        &name[start..end]
+    });
+    names.clone().next().is_some_and(is_fixed_width) || names.any(|name| matches!(name, b"monospace" | b"ui-monospace"))
+}
+
+fn font(values: &[u8]) -> Option<[Option<bool>; 3]> {
     if let Some(word) = only(values) {
         return match word {
-            b"inherit" | b"unset" => Some((None, None)),
+            b"inherit" | b"unset" => Some([None; 3]),
             b"initial" | b"caption" | b"icon" | b"menu" | b"message-box" | b"small-caption" | b"status-bar" => {
-                Some((Some(false), Some(false)))
+                Some([Some(false); 3])
             }
             _ => None,
         };
@@ -304,8 +338,10 @@ fn font(values: &[u8]) -> Option<(Option<bool>, Option<bool>)> {
         return None;
     }
     let rest: Vec<&[u8]> = words(values).skip(count).collect();
-    has_size_and_family(String::from_utf8_lossy(&rest.join(&b' ')).as_bytes())
-        .then_some((Some(heaviness.is_some_and(|weight| weight >= HEAVY)), Some(slants == 1)))
+    let rest = rest.join(&b' ');
+    let rest = String::from_utf8_lossy(&rest);
+    let family = &rest.as_bytes()[family_start(rest.as_bytes())?..];
+    Some([Some(heaviness.is_some_and(|weight| weight >= HEAVY)), Some(slants == 1), Some(is_monospaced(family))])
 }
 
 #[rustfmt::skip]
@@ -335,21 +371,22 @@ fn is_unit(word: &[u8]) -> bool {
     )
 }
 
-fn has_size_and_family(text: &[u8]) -> bool {
+fn family_start(text: &[u8]) -> Option<usize> {
     let is_mark = |index: usize, mark: u8| text[index] == mark && is_alone(text, index);
     let skip_spaces = |start: usize| (start..text.len()).find(|&index| !is_mark(index, b' ')).unwrap_or(text.len());
     let find_space = |start: usize| (start..text.len()).find(|&index| is_mark(index, b' ')).unwrap_or(text.len());
     let size_end = (0..text.len()).find(|&index| is_mark(index, b' ') || is_mark(index, b'/')).unwrap_or(text.len());
     let unit = digits_end(&text[..size_end]);
     if !is_size(&text[..size_end]) && (unit == 0 || !is_unit(&text[unit..size_end])) {
-        return false;
+        return None;
     }
     let mut family = skip_spaces(size_end);
     if family < text.len() && is_mark(family, b'/') {
         let height_end = find_space(skip_spaces(family + 1));
         family = text.len().min(height_end + 1);
     }
-    letter_at(text, family).is_some_and(|first| !is_number(first)) && !contains(&text[family..], b"var(")
+    let is_family = letter_at(text, family).is_some_and(|first| !is_number(first));
+    (is_family && !contains(&text[family..], b"var(")).then_some(family)
 }
 
 fn digits_end(size: &[u8]) -> usize {

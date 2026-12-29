@@ -35,15 +35,15 @@ public enum DocumentHTMLParser {
         runs.reserveCapacity(runCount)
         for _ in 0 ..< runCount {
             guard let location = reader.u32(), let length = reader.u32(), let style = reader.u8() else { return nil }
-            let link = reader.span(in: linksBytes)
             runs.append(DocumentTextRun(
                 location: location,
                 length: length,
                 bold: style & 0x1 != 0,
                 italic: style & 0x2 != 0,
+                monospaced: style & 0x40 != 0,
                 underline: style & 0x4 != 0 ? 1 : nil,
                 strikethrough: style & 0x8 != 0 ? 1 : nil,
-                link: link
+                link: reader.span(in: linksBytes)
             ))
         }
         let output = String(decoding: textBytes, as: UTF8.self)

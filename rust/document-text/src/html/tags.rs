@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use super::{
     after_cr,
-    css::Css,
-    element::{Element, HIDDEN, IN_HEAD, Look, Name, kind},
+    css::{Css, Display},
+    element::{Element, GRID, HIDDEN, IN_HEAD, Look, Name, OWN_LINES, OWN_LINES_INSIDE, PART, kind},
     is_name_byte, is_space,
 };
 use crate::{
@@ -128,8 +128,14 @@ impl<'a, Ask: FnMut(&[u8]) -> bool> Tags<'a, Ask> {
                 hidden = Some(!decoded(value).eq_ignore_ascii_case(b"until-found"));
             }
         }
-        let displayed = css.and_then(|css| self.css.apply(&decoded(css), &mut tag.look));
-        tag.is_hidden = displayed.or(hidden).unwrap_or(false);
+        let display = css.and_then(|css| self.css.apply(&decoded(css), &mut tag.look));
+        tag.is_hidden = display.map(|display| display == Display::Hidden).or(hidden).unwrap_or(false);
+        tag.traits |= match display {
+            _ if tag.has(GRID | PART) || matches!(tag.name.element, Element::Html | Element::Body) => 0,
+            Some(Display::Line) => OWN_LINES,
+            Some(Display::Lines) => OWN_LINES | OWN_LINES_INSIDE,
+            _ => 0,
+        };
         Some(cursor + 1)
     }
 

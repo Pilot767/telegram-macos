@@ -1,4 +1,4 @@
-use super::style::{BOLD, ITALIC, PREFORMATTED, STRIKETHROUGH, UNDERLINE};
+use super::style::{BOLD, ITALIC, MONOSPACED, PREFORMATTED, STRIKETHROUGH, UNDERLINE};
 
 const LONGEST_KNOWN_NAME: usize = 10;
 
@@ -63,8 +63,10 @@ pub(super) const PART: u16 = 1 << 10;
 pub(super) const HEADING: u16 = 1 << 11;
 pub(super) const CONTAINER: u16 = 1 << 12;
 pub(super) const IN_HEAD: u16 = 1 << 13;
+pub(super) const OWN_LINES: u16 = 1 << 14;
+pub(super) const OWN_LINES_INSIDE: u16 = 1 << 15;
 
-const BLOCK: u16 = BREAKING | SPECIAL;
+const BLOCK: u16 = BREAKING | SPECIAL | OWN_LINES;
 const ROW: u16 = BLOCK | ENDING | GRID | PART | CONTAINER;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -121,14 +123,16 @@ pub(super) fn kind(name: &[u8]) -> Kind {
         b"i" | b"em" => (Other, FORMATTING, Look::with(ITALIC)),
         b"u" => (Other, FORMATTING, Look::with(UNDERLINE)),
         b"s" | b"strike" => (Other, FORMATTING, Look::with(STRIKETHROUGH)),
-        b"big" | b"code" | b"font" | b"small" | b"tt" => (Other, FORMATTING, plain),
+        b"big" | b"font" | b"small" => (Other, FORMATTING, plain),
+        b"code" | b"tt" => (Other, FORMATTING, Look::with(MONOSPACED)),
+        b"kbd" | b"samp" => (Other, 0, Look::with(MONOSPACED)),
         b"cite" | b"var" => (Other, 0, Look::with(ITALIC)),
         b"ins" => (Other, 0, Look::with(UNDERLINE)),
         b"del" => (Other, 0, Look::with(STRIKETHROUGH)),
         b"p" => (P, BLOCK, plain),
         b"div" => (Div, BLOCK, plain),
         b"address" => (Address, BLOCK, plain),
-        b"pre" => (Pre, BLOCK, Look::with(PREFORMATTED)),
+        b"pre" => (Pre, BLOCK, Look::with(PREFORMATTED | MONOSPACED)),
         b"br" => (Br, BLOCK | VOID, plain),
         b"hr" => (Hr, BLOCK | VOID, plain),
         b"h1" | b"h2" | b"h3" | b"h4" | b"h5" | b"h6" => (Other, BLOCK | HEADING, plain),
@@ -143,8 +147,8 @@ pub(super) fn kind(name: &[u8]) -> Kind {
         b"dd" => (Dd, BLOCK | ENDING, plain),
         b"option" => (Option, ENDING, plain),
         b"optgroup" => (Optgroup, ENDING, plain),
-        b"select" => (Select, SCOPE | SPECIAL, Look::without(BOLD | ITALIC)),
-        b"button" => (Button, SCOPE | SPECIAL, Look::without(BOLD | ITALIC)),
+        b"select" => (Select, SCOPE | SPECIAL, Look::without(BOLD | ITALIC | MONOSPACED)),
+        b"button" => (Button, SCOPE | SPECIAL, Look::without(BOLD | ITALIC | MONOSPACED)),
         b"table" => (Table, BLOCK | SCOPE | GRID | CONTAINER, Look::without(BOLD | ITALIC | PREFORMATTED)),
         b"thead" => (Thead, ROW, plain),
         b"tbody" => (Tbody, ROW, plain),

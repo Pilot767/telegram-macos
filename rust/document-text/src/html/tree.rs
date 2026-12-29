@@ -1,9 +1,9 @@
 use std::mem::take;
 
 use super::{
-    element::{BREAKING, CELL, Element, FORMATTING, GRID, HEADING, Name, PART, SCOPE, SPECIAL, TABLE_ROW},
+    element::{BREAKING, CELL, Element, FORMATTING, GRID, HEADING, Name, OWN_LINES, PART, SCOPE, SPECIAL, TABLE_ROW},
     output::{Output, Style},
-    style::{HIDDEN, PREFORMATTED},
+    style::{HIDDEN, MONOSPACED, PREFORMATTED},
     tags::{Tag, Target},
 };
 use crate::Refused;
@@ -117,16 +117,20 @@ impl<'a, 'b> Tree<'a, 'b> {
     }
 
     fn unwind(&mut self, place: usize, is_adopting: bool) -> Result<(), Refused> {
-        let inner = self.style;
+        let mut inner = self.style;
         let mut inside = self.stack.split_off(place + 1);
         let Some(closed) = self.stack.pop() else {
             return Ok(());
         };
         let content = inside.first().map_or(inner, |frame| frame.outside);
-        if closed.tag.has(BREAKING) && !content.has(HIDDEN) {
-            let is_pre = inner.has(PREFORMATTED) || closed.tag.name.element == Element::Pre;
+        if closed.tag.has(OWN_LINES) && !content.has(HIDDEN) {
+            let is_pre = closed.tag.has(BREAKING) && inner.has(PREFORMATTED) || closed.tag.name.element == Element::Pre;
             let is_empty = is_pre && closed.start == self.output.text.len();
             self.output.is_started |= is_empty;
+            if inner.has(MONOSPACED) && !closed.outside.has(MONOSPACED) {
+                self.output.end_run(inner)?;
+                inner.flags &= !MONOSPACED;
+            }
             if closed.tag.has(GRID) {
                 self.output.cell_start = None;
             }

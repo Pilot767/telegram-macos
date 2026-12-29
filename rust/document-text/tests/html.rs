@@ -180,7 +180,7 @@ fn answer(html: Option<Html>) -> Vec<u8> {
     answer.push(b' ');
     for run in &html.runs {
         let flag = |flag: u8| if run.style & flag == 0 { "-" } else { "1" };
-        let look = run.style & (style::BOLD | style::ITALIC);
+        let look = run.style & (style::BOLD | style::ITALIC) | u8::from(run.style & style::MONOSPACED != 0) << 2;
         answer.extend_from_slice(
             format!(
                 "\n{} {} - - {look} {} {} - - ",
@@ -250,6 +250,77 @@ fn check_tables(tables: &[(&str, &str)]) {
     for (input, expected) in tables {
         let html = html::read(input.as_bytes(), true, |_| false).unwrap();
         assert_eq!(String::from_utf8_lossy(&html.text), *expected, "{input}");
+    }
+}
+
+fn monospaced(source: &str) -> (String, Vec<String>) {
+    let html = html::read(source.as_bytes(), true, |_| false).unwrap();
+    let text = String::from_utf8(html.text).unwrap();
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let runs = html.runs.iter().filter(|run| run.style & style::MONOSPACED != 0);
+    let part = |start: u32, length: u32| &units[start as usize..(start + length) as usize];
+    let code = runs.map(|run| String::from_utf16(part(run.location, run.length)).unwrap()).collect();
+    (text, code)
+}
+
+#[test]
+fn code_from_a_web_page_stays_code() {
+    let font = "font-family: ui-monospace, SFMono-Regular, &quot;Liberation Mono&quot;, monospace;";
+    let chrome = format!(
+        "<span style=\"font-family: &quot;Times New Roman&quot;; white-space: normal;\">Run </span><code style=\"{font} \
+white-space: break-spaces;\">cargo  test</code><span style=\"font-family: Arial; white-space: normal;\"> now</span>"
+    );
+    assert_eq!(monospaced(&chrome), ("Run cargo  test now".into(), vec!["cargo  test".into()]));
+    let block = format!(
+        "<pre style=\"{font}\"><code><span style=\"color: red;\">fn</span> main() {{\n    let x = 1;\n}}</code></pre>"
+    );
+    let code = "fn main() {\n    let x = 1;\n}";
+    assert_eq!(monospaced(&block), (format!("{code}\n"), vec![code.into()]));
+    assert_eq!(monospaced("<p>a</p><pre>b\nc</pre><p>d</p>"), ("a\nb\nc\nd\n".into(), vec!["b\nc".into()]));
+}
+
+#[test]
+fn a_font_family_decides_what_is_code() {
+    for (source, code) in [
+        ("a <tt>b</tt> <kbd>c</kbd> <samp>d</samp>", vec!["b", "c", "d"]),
+        ("<span style='font-family: \"Courier New\"'>a</span> b", vec!["a"]),
+        ("<span style='font-family: Consolas'>a</span> b", vec!["a"]),
+        ("<span style='font-family: X, \"Fira Code\", monospace'>a</span> b", vec!["a"]),
+        ("<span style='font: bold 12px/1.5 Menlo, serif'>a</span> b", vec!["a"]),
+        ("<span style='font-family: Arial, Consolas'>a</span> b", vec![]),
+        ("<code style='font-family: Arial, sans-serif'>a</code> b", vec![]),
+        ("<code style='font-family: inherit'>a</code> b", vec![]),
+        ("<code style='font: inherit'>a</code> b", vec![]),
+        ("<pre>a <span style='font-family: inherit'>b</span></pre>", vec!["a b"]),
+        ("<code style='font-family:'>a</code> b", vec!["a"]),
+        ("<code>a<button>b</button></code>", vec!["a"]),
+    ] {
+        assert_eq!(monospaced(source).1, code, "{source}");
+    }
+}
+
+#[test]
+fn lines_and_spaces_stay_where_the_page_keeps_them() {
+    for value in ["white-space: break-spaces", "white-space-collapse: break-spaces; text-wrap-mode: wrap"] {
+        let source = format!("<span style=\"{value};\">one\n  two\n\nthree</span>");
+        assert_eq!(monospaced(&source), ("one\n  two\n\nthree".into(), vec![]), "{value}");
+    }
+}
+
+#[test]
+fn what_the_page_shows_on_its_own_line_stays_there() {
+    for (source, text) in [
+        ("<span style='display: block'>a</span><span style='display: block'>b</span>c", "a\nb\nc"),
+        ("x<div style='display: flex'><span>a</span><b>b</b></div>y", "x\na\nb\ny"),
+        ("<ul style='display: grid'><a href='x'>a</a><a href='x'>b</a></ul>", "a\nb\n"),
+        ("<p>a<span style='display: block flex'><i>b</i><i>c</i></span>d</p>", "a\nb\nc\nd\n"),
+        ("<p style='display: -webkit-box'>a <b>b</b> c</p>", "a b c\n"),
+        ("a<span style='display: inline-block'>b</span><span style='display: inline flex'><i>c</i></span>", "abc"),
+        ("<pre><b style='display: block'>a</b>\n<b style='display: block'>b</b></pre>", "a\nb\n"),
+        ("<table><tr style='display: flex'><td style='display: block'>a<td>b</table>", "a\tb\n"),
+        ("a<span style='display: block; display: none'>b</span>c", "ac"),
+    ] {
+        assert_eq!(monospaced(source).0, text, "{source}");
     }
 }
 

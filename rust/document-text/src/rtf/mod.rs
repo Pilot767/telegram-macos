@@ -1,4 +1,4 @@
-use crate::{CodePage, Refused, address::is_safe, scan};
+use crate::{CodePage, Refused, address::is_safe, fonts::is_fixed_width, scan};
 use std::collections::HashMap;
 use telegram_characters::is_same;
 mod flat;
@@ -671,22 +671,7 @@ impl<F: FnMut(&[u8]) -> bool> Reader<'_, F> {
         }
         let name = raw.trim_matches(|c: char| c.is_whitespace() || c == '\u{200b}');
         let family = name.to_lowercase();
-        font.fixed |= [
-            "andale mono",
-            "cascadia",
-            "consolas",
-            "courier",
-            "dejavu sans mono",
-            "jetbrains mono",
-            "liberation mono",
-            "lucida console",
-            "menlo",
-            "monaco",
-            "sf mono",
-            "sfmono",
-        ]
-        .iter()
-        .any(|prefix| family.starts_with(prefix));
+        font.fixed |= is_fixed_width(family.as_bytes());
         if let Some((_, suffix)) = family.rsplit_once('-') {
             font.bold = suffix.contains("bold");
             font.italic = suffix.contains("italic") || suffix.contains("oblique");
