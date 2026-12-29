@@ -158,19 +158,18 @@ public final class LoomPopoverHandle {
 
     private func installHandlers(_ window: HandlerWindow, isStatic: Bool) {
         window.set(.Escape, nil, with: self, priority: .modal) { [weak self] _ in if self?.controller?.escapeKeyAction() == .rejected { self?.close() }; return .invoked }
+        if (controller as? LoomScreenController)?.meta["returnKey"] != nil { window.set(.Return, nil, with: self, priority: .modal) { [weak self] _ in self?.controller?.returnKeyAction() ?? .rejected } }
         window.set(responder: { [weak self] in self?.controller?.firstResponder() }, with: self, priority: .high, ignoreKeys: [.Return, .Delete])
         for event in [PlatformEventKind.mouseDown, .mouseUp, .scroll] {
             window.set(event, with: self, priority: .high) { [weak self] input in
                 guard let self else { return .invokeNext }
-                if !self.containsPointer() {
-                    defer { self.close() }
+                if self.containsPointer() { return event == .mouseDown ? .rejected : .invokeNext }
+                defer { self.close() }
 #if !os(macOS) || LOOM_PORTABLE
-                    if event == .mouseDown { self.swallowRestOfPress(input) }
-                    if event != .scroll { return .invoked }
+                if event == .mouseDown { self.swallowRestOfPress(input) }
+                if event != .scroll { return .invoked }
 #endif
-                    return .invokeNext
-                }
-                return event == .mouseDown ? .rejected : .invokeNext
+                return .invokeNext
             }
         }
         if !isStatic { window.set(.mouseMoved, with: self, priority: .high) { [weak self] _ in self?.checkExit(); return .invokeNext } }
